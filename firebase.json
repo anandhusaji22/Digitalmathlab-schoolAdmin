@@ -1,0 +1,27 @@
+{
+    "flutter": {
+        "platforms": {
+            "dart": {
+                "lib/firebase_options.dart": {
+                    "projectId": "digitalmathlab-v2",
+                    "configurations": {
+                        "web": "1:989539844298:web:10f1db0395b020d09c7433"
+                    }
+                }
+            }
+        }
+    },
+    "hosting": {
+        "site": "school-adminpanel",
+        "public": "build/web",
+        "ignore": [
+            "firebase.json",
+            "**/.*",
+            "**/node_modules/**"
+        ]
+    },
+    "functions": {
+        "source": "functions",
+        "runtime": "nodejs20"
+    }
+}
