@@ -12,6 +12,7 @@ import '../services/student_activity_tracker.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
 import '../router/app_router.dart';
+import '../widgets/loading_widget.dart';
 
 class AdminAnalyticsDashboard extends StatefulWidget {
   final String schoolId;
@@ -71,11 +72,23 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
   // Real-time Status
   Map<String, dynamic>? _currentStatus;
 
+  // Date Range Filtering
+  DateTime _startDate = DateTime.now().subtract(const Duration(days: 30));
+  DateTime _endDate = DateTime.now();
+  int _selectedDateRange = 30; // days: 7, 30, 90, 365, custom
+
+  // Overall Statistics
+  int _totalStudents = 0;
+  int _totalTeachers = 0;
+  int _totalClasses = 0;
+  Map<String, int> _studentsByClassCount = {}; // className -> count
+
   @override
   void initState() {
     super.initState();
     _fetchStudents();
     _loadClassTimeSpent();
+    _loadOverallStatistics();
 
     // If studentId from route, pre-select
     if (widget.studentId != null) {
@@ -274,6 +287,87 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
         _errorMessage = 'Error loading students: $e';
         _loadingStudents = false;
       });
+    }
+  }
+
+  Future<void> _loadOverallStatistics() async {
+    try {
+      // Get all students
+      final studentsSnapshot = await FirebaseFirestore.instance
+          .collection('schools')
+          .doc(widget.schoolId)
+          .collection('students')
+          .get();
+
+      // Get all teachers
+      final teachersSnapshot = await FirebaseFirestore.instance
+          .collection('schools')
+          .doc(widget.schoolId)
+          .collection('teachers')
+          .get();
+
+      // Get all classes
+      final classesSnapshot = await FirebaseFirestore.instance
+          .collection('classes')
+          .get();
+
+      // Count students by class
+      final Map<String, int> studentsByClassCount = {};
+      final Map<String, String> classIdToName = {};
+
+      // Map class IDs to names
+      for (final classDoc in classesSnapshot.docs) {
+        final classData = classDoc.data();
+        final allowedSchoolIds = classData['allowedSchoolIds'] as List<dynamic>?;
+        if (allowedSchoolIds != null && allowedSchoolIds.contains(widget.schoolId)) {
+          final className = classData['className'] as String? ??
+              'Class ${classData['classNumber'] ?? classDoc.id}';
+          classIdToName[classDoc.id] = className;
+          if (classData['classNumber'] != null) {
+            classIdToName[classData['classNumber'].toString()] = className;
+          }
+        }
+      }
+
+      // Count students by class
+      for (final studentDoc in studentsSnapshot.docs) {
+        final studentData = studentDoc.data();
+        final enrolledClassRaw = studentData['enrolledClass'];
+        String? enrolledClassId;
+        if (enrolledClassRaw is String) {
+          enrolledClassId = enrolledClassRaw;
+        } else if (enrolledClassRaw is int) {
+          enrolledClassId = enrolledClassRaw.toString();
+        } else if (enrolledClassRaw != null) {
+          enrolledClassId = enrolledClassRaw.toString();
+        }
+
+        if (enrolledClassId != null && enrolledClassId.isNotEmpty) {
+          final className = classIdToName[enrolledClassId] ?? enrolledClassId;
+          studentsByClassCount[className] = (studentsByClassCount[className] ?? 0) + 1;
+        } else {
+          studentsByClassCount['No Class'] = (studentsByClassCount['No Class'] ?? 0) + 1;
+        }
+      }
+
+      // Count allowed classes for this school
+      int allowedClassesCount = 0;
+      for (final classDoc in classesSnapshot.docs) {
+        final classData = classDoc.data();
+        final allowedSchoolIds = classData['allowedSchoolIds'] as List<dynamic>?;
+        if (allowedSchoolIds != null && allowedSchoolIds.contains(widget.schoolId)) {
+          allowedClassesCount++;
+        }
+      }
+
+      setState(() {
+        _totalStudents = studentsSnapshot.docs.length;
+        _totalTeachers = teachersSnapshot.docs.length;
+        _totalClasses = allowedClassesCount;
+        _studentsByClassCount = studentsByClassCount;
+      });
+    } catch (e) {
+      debugPrint('Error loading overall statistics: $e');
     }
   }
 
@@ -485,7 +579,8 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
     });
 
     try {
-      final startDate = DateTime.now().subtract(const Duration(days: 30));
+      final startDate = _startDate;
+      final endDate = _endDate;
 
       // Load all data in parallel
       final results = await Future.wait([
@@ -493,17 +588,21 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
         _repository.getStudentActivity(
           widget.schoolId,
           _selectedStudentId!,
+          startDate: startDate,
+          endDate: endDate,
           limit: 50,
         ),
         _repository.getStudentDailyTimeSpent(
           widget.schoolId,
           _selectedStudentId!,
           startDate: startDate,
+          endDate: endDate,
         ),
         _repository.getUnitWiseReport(
           widget.schoolId,
           _selectedStudentId!,
           startDate: startDate,
+          endDate: endDate,
         ),
       ]);
 
@@ -632,7 +731,11 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: LoadingWidget(
+          color: widget.themeService.primaryColor,
+        ),
+      );
     }
 
     if (_errorMessage != null && _selectedStudentId == null) {
@@ -643,12 +746,32 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
       onRefresh: () async {
         await _loadAnalytics();
         await _loadClassTimeSpent();
+        await _loadOverallStatistics();
       },
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Date Range Filter
+            _buildDateRangeFilter(),
+            const SizedBox(height: 16),
+            // Overall Statistics Cards
+            _buildOverallStatisticsCards(),
+            const SizedBox(height: 16),
+            // Pie Charts Row
+            Row(
+              children: [
+                Expanded(
+                  child: _buildStudentsByClassPieChart(),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: _buildTimeSpentByClassPieChart(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
             _buildTimeSpentByClassCard(),
             const SizedBox(height: 16),
             _buildStudentSelector(),
@@ -759,7 +882,11 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
             ),
             const SizedBox(height: 12),
             if (_loadingStudents)
-              const Center(child: CircularProgressIndicator())
+              Center(
+                child: LoadingWidget(
+                  color: widget.themeService.primaryColor,
+                ),
+              )
             else if (classes.isEmpty)
               Text(
                 'No classes found',
@@ -1987,7 +2114,11 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
                 ],
               ),
               const SizedBox(height: 16),
-              const Center(child: CircularProgressIndicator()),
+              Center(
+                child: LoadingWidget(
+                  color: widget.themeService.primaryColor,
+                ),
+              ),
             ],
           ),
         ),
@@ -2494,6 +2625,543 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDateRangeFilter() {
+    return Card(
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Date Range Filter',
+              style: GoogleFonts.outfit(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final date = await showDatePicker(
+                        context: context,
+                        initialDate: _startDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now(),
+                      );
+                      if (date != null) {
+                        setState(() {
+                          _startDate = date;
+                          _selectedDateRange = -1; // Custom
+                        });
+                        _loadClassTimeSpent();
+                        if (_selectedStudentId != null) {
+                          _loadAnalytics();
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_today, size: 18),
+                    label: Text(
+                      'From: ${DateFormat('MMM dd, yyyy').format(_startDate)}',
+                      style: GoogleFonts.outfit(fontSize: 14),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final date = await showDatePicker(
+                        context: context,
+                        initialDate: _endDate,
+                        firstDate: _startDate,
+                        lastDate: DateTime.now(),
+                      );
+                      if (date != null) {
+                        setState(() {
+                          _endDate = date;
+                          _selectedDateRange = -1; // Custom
+                        });
+                        _loadClassTimeSpent();
+                        if (_selectedStudentId != null) {
+                          _loadAnalytics();
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_today, size: 18),
+                    label: Text(
+                      'To: ${DateFormat('MMM dd, yyyy').format(_endDate)}',
+                      style: GoogleFonts.outfit(fontSize: 14),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                _buildDateRangeChip('Last 7 Days', 7),
+                _buildDateRangeChip('Last 30 Days', 30),
+                _buildDateRangeChip('Last 90 Days', 90),
+                _buildDateRangeChip('Last Year', 365),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDateRangeChip(String label, int days) {
+    final isSelected = _selectedDateRange == days;
+    return FilterChip(
+      label: Text(label),
+      selected: isSelected,
+      onSelected: (selected) {
+        if (selected) {
+          setState(() {
+            _selectedDateRange = days;
+            _endDate = DateTime.now();
+            _startDate = DateTime.now().subtract(Duration(days: days));
+          });
+          _loadClassTimeSpent();
+          if (_selectedStudentId != null) {
+            _loadAnalytics();
+          }
+        }
+      },
+      selectedColor: widget.themeService.primaryColor.withValues(alpha: 0.2),
+      checkmarkColor: widget.themeService.primaryColor,
+    );
+  }
+
+  Widget _buildOverallStatisticsCards() {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildStatCard(
+            title: 'Total Students',
+            value: _totalStudents.toString(),
+            icon: Icons.people,
+            color: Colors.blue,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _buildStatCard(
+            title: 'Total Teachers',
+            value: _totalTeachers.toString(),
+            icon: Icons.person,
+            color: Colors.green,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _buildStatCard(
+            title: 'Total Classes',
+            value: _totalClasses.toString(),
+            icon: Icons.class_,
+            color: Colors.orange,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatCard({
+    required String title,
+    required String value,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Card(
+      elevation: 2,
+      child: Container(
+        padding: const EdgeInsets.all(16.0),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 32),
+            const SizedBox(height: 12),
+            Text(
+              value,
+              style: GoogleFonts.outfit(
+                fontSize: 28,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              style: GoogleFonts.outfit(
+                fontSize: 14,
+                color: Colors.grey.shade700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStudentsByClassPieChart() {
+    if (_studentsByClassCount.isEmpty) {
+      return Card(
+        elevation: 2,
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Center(
+            child: Text(
+              'No student data available',
+              style: GoogleFonts.outfit(
+                fontSize: 14,
+                color: Colors.grey.shade600,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final chartColors = [
+      Colors.blue,
+      Colors.green,
+      Colors.orange,
+      Colors.purple,
+      Colors.teal,
+      Colors.pink,
+      Colors.indigo,
+      Colors.amber,
+      Colors.cyan,
+      Colors.deepOrange,
+    ];
+
+    final sortedEntries = _studentsByClassCount.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final totalStudents = _studentsByClassCount.values.fold<int>(
+      0,
+      (sum, count) => sum + count,
+    );
+
+    final pieChartSections = <PieChartSectionData>[];
+    for (int i = 0; i < sortedEntries.length && i < 10; i++) {
+      final entry = sortedEntries[i];
+      final percentage = (entry.value / totalStudents) * 100;
+      final color = chartColors[i % chartColors.length];
+
+      pieChartSections.add(
+        PieChartSectionData(
+          value: entry.value.toDouble(),
+          title: '${percentage.toStringAsFixed(1)}%',
+          color: color,
+          radius: 60,
+          titleStyle: GoogleFonts.outfit(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.pie_chart, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'Students by Class',
+                  style: GoogleFonts.outfit(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 180,
+                  height: 180,
+                  child: PieChart(
+                    PieChartData(
+                      sections: pieChartSections,
+                      centerSpaceRadius: 40,
+                      sectionsSpace: 2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: sortedEntries
+                        .take(10)
+                        .toList()
+                        .asMap()
+                        .entries
+                        .map((entry) {
+                      final index = entry.key;
+                      final classEntry = entry.value;
+                      final className = classEntry.key;
+                      final count = classEntry.value;
+                      final percentage = ((count / totalStudents) * 100)
+                          .toStringAsFixed(1);
+                      final color = chartColors[index % chartColors.length];
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8.0),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                className,
+                                style: GoogleFonts.outfit(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              '$count ($percentage%)',
+                              style: GoogleFonts.outfit(
+                                fontSize: 13,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTimeSpentByClassPieChart() {
+    if (_timeSpentByClass.isEmpty) {
+      return Card(
+        elevation: 2,
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Center(
+            child: Text(
+              'No time spent data available',
+              style: GoogleFonts.outfit(
+                fontSize: 14,
+                color: Colors.grey.shade600,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final chartColors = [
+      Colors.blue,
+      Colors.green,
+      Colors.orange,
+      Colors.purple,
+      Colors.teal,
+      Colors.pink,
+      Colors.indigo,
+      Colors.amber,
+      Colors.cyan,
+      Colors.deepOrange,
+    ];
+
+    final sortedEntries = _timeSpentByClass.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final totalSeconds = _timeSpentByClass.values.fold<int>(
+      0,
+      (sum, seconds) => sum + seconds,
+    );
+
+    final pieChartSections = <PieChartSectionData>[];
+    for (int i = 0; i < sortedEntries.length && i < 10; i++) {
+      final entry = sortedEntries[i];
+      final percentage = (entry.value / totalSeconds) * 100;
+      final color = chartColors[i % chartColors.length];
+
+      pieChartSections.add(
+        PieChartSectionData(
+          value: entry.value.toDouble(),
+          title: '${percentage.toStringAsFixed(1)}%',
+          color: color,
+          radius: 60,
+          titleStyle: GoogleFonts.outfit(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+        ),
+      );
+    }
+
+    // Format total time
+    final totalMinutes = totalSeconds ~/ 60;
+    final totalHours = totalMinutes ~/ 60;
+    final remainingMinutes = totalMinutes % 60;
+    final totalDisplay = totalHours > 0
+        ? remainingMinutes > 0
+            ? '${totalHours}h ${remainingMinutes}m'
+            : '${totalHours}h'
+        : '${totalMinutes}m';
+
+    return Card(
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.pie_chart, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Time Spent by Class',
+                      style: GoogleFonts.outfit(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  totalDisplay,
+                  style: GoogleFonts.outfit(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 180,
+                  height: 180,
+                  child: PieChart(
+                    PieChartData(
+                      sections: pieChartSections,
+                      centerSpaceRadius: 40,
+                      sectionsSpace: 2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: sortedEntries
+                        .take(10)
+                        .toList()
+                        .asMap()
+                        .entries
+                        .map((entry) {
+                      final index = entry.key;
+                      final classEntry = entry.value;
+                      final className = classEntry.key;
+                      final seconds = classEntry.value;
+                      final minutes = seconds ~/ 60;
+                      final hours = minutes ~/ 60;
+                      final remainingMins = minutes % 60;
+                      final timeDisplay = hours > 0
+                          ? remainingMins > 0
+                              ? '${hours}h ${remainingMins}m'
+                              : '${hours}h'
+                          : '${minutes}m';
+                      final percentage = ((seconds / totalSeconds) * 100)
+                          .toStringAsFixed(1);
+                      final color = chartColors[index % chartColors.length];
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8.0),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                className,
+                                style: GoogleFonts.outfit(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              '$timeDisplay ($percentage%)',
+                              style: GoogleFonts.outfit(
+                                fontSize: 13,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

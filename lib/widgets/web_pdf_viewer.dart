@@ -10,6 +10,7 @@
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'loading_widget.dart';
 
 // Conditional imports for web
 import 'dart:html' as html;
@@ -112,7 +113,7 @@ class _WebPdfViewerState extends State<WebPdfViewer> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              CircularProgressIndicator(),
+              LoadingWidget(),
               SizedBox(height: 16),
               Text('Loading PDF viewer...'),
             ],

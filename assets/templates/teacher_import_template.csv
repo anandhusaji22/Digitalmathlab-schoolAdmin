@@ -1,0 +1,7 @@
+Name,Email,Password,Phone,Country,State,District,Address,Pincode,Teaching Classes
+John Doe,john.doe@example.com,teacher123,+91 9876543210,India,Maharashtra,Mumbai,123 Teacher Street,400001,"Class 8, Class 9"
+Jane Smith,jane.smith@example.com,teacher456,+91 9876543211,India,Karnataka,Bangalore,456 Educator Avenue,560001,"Class 10, Class 9"
+Mike Johnson,mike.johnson@example.com,teacher789,+91 9876543212,India,Tamil Nadu,Chennai,789 Instructor Road,600001,"Class 8, Class 10"
+Sarah Williams,sarah.williams@example.com,teacher012,+91 9876543213,India,Gujarat,Ahmedabad,321 Professor Lane,380001,"Class 9, Class 10"
+David Brown,david.brown@example.com,teacher345,+91 9876543214,India,Delhi,Central Delhi,654 Mentor Street,110001,"Class 8, Class 9, Class 10"
+

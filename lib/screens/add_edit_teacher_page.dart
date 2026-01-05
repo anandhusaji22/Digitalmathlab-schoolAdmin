@@ -8,6 +8,7 @@ import '../services/firestore_service.dart';
 import '../services/theme_service.dart';
 import '../router/app_router.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/loading_widget.dart';
 
 class AddEditTeacherPage extends StatefulWidget {
   final String schoolId;
@@ -1398,10 +1399,14 @@ class _AddEditTeacherPageState extends State<AddEditTeacherPage> {
                 future: _getAllowedClasses(),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Card(
+                    return Card(
                       child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Center(child: CircularProgressIndicator()),
+                        padding: const EdgeInsets.all(16),
+                        child: Center(
+                          child: LoadingWidget(
+                            color: widget.themeService.primaryColor,
+                          ),
+                        ),
                       ),
                     );
                   }
@@ -1605,11 +1610,10 @@ class _AddEditTeacherPageState extends State<AddEditTeacherPage> {
                     ? const SizedBox(
                         height: 20,
                         width: 20,
-                        child: CircularProgressIndicator(
+                        child: LoadingWidget(
+                          size: 20,
                           strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            Colors.white,
-                          ),
+                          color: Colors.white,
                         ),
                       )
                     : Text(

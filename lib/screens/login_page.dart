@@ -6,6 +6,7 @@ import '../services/theme_service.dart';
 import '../services/auth_service.dart';
 import '../services/firestore_service.dart';
 import '../router/app_router.dart';
+import '../widgets/loading_widget.dart';
 
 class LoginPage extends StatefulWidget {
   final ThemeService themeService;
@@ -495,11 +496,10 @@ class _LoginPageState extends State<LoginPage> {
                                   ? const SizedBox(
                                       height: 24,
                                       width: 24,
-                                      child: CircularProgressIndicator(
+                                      child: LoadingWidget(
+                                        size: 24,
                                         strokeWidth: 2.5,
-                                        valueColor: AlwaysStoppedAnimation<Color>(
-                                          Colors.white,
-                                        ),
+                                        color: Colors.white,
                                       ),
                                     )
                                   : const Text(

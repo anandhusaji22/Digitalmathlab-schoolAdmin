@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'loading_widget.dart';
 
 // Conditional import - use actual File helper on non-web, stub on web
 import 'file_image_helper.dart' if (dart.library.html) 'file_image_helper_stub.dart' as file_helper;
@@ -39,7 +40,7 @@ class WebSafeImage extends StatelessWidget {
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
           return placeholder ?? const Center(
-            child: CircularProgressIndicator(),
+            child: LoadingWidget(),
           );
         },
           errorBuilder: (context, error, stackTrace) {

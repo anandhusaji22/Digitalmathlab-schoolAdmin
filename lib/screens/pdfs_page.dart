@@ -11,6 +11,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:http/http.dart' as http;
 import '../widgets/web_pdf_viewer.dart';
+import '../widgets/loading_widget.dart';
 
 // Helper function to parse uploadedAt from either Timestamp or DateTime
 DateTime _parseUploadedAt(dynamic uploadedAt) {
@@ -118,7 +119,11 @@ class _PDFsPageState extends State<PDFsPage> {
         stream: widget.firestoreService.getPdfsStream(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+            return Center(
+              child: LoadingWidget(
+                color: widget.themeService.primaryColor,
+              ),
+            );
           }
 
           if (snapshot.hasError) {
@@ -815,7 +820,11 @@ class _PDFCard extends StatelessWidget {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (context) => const Center(child: CircularProgressIndicator()),
+      builder: (context) => Center(
+        child: LoadingWidget(
+          color: themeService.primaryColor,
+        ),
+      ),
     );
 
     try {
@@ -1066,7 +1075,11 @@ class _PDFViewerPageState extends State<_PDFViewerPage> {
         ],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: LoadingWidget(
+                color: widget.themeService.primaryColor,
+              ),
+            )
           : _errorMessage != null
           ? Center(
               child: Padding(

@@ -13,6 +13,9 @@ import '../models/class_model.dart';
 import '../services/auth_service.dart';
 import '../router/app_router.dart';
 import '../widgets/web_safe_image.dart';
+import '../widgets/loading_widget.dart';
+import '../widgets/add_edit_teacher_dialog.dart';
+import '../widgets/add_edit_student_dialog.dart';
 
 class DashboardPage extends StatefulWidget {
   final ThemeService themeService;
@@ -538,7 +541,11 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
               child: Container(
                 padding: EdgeInsets.all(cardPadding),
-                child: const Center(child: CircularProgressIndicator()),
+                child: Center(
+                  child: LoadingWidget(
+                    color: widget.themeService.primaryColor,
+                  ),
+                ),
               ),
             );
                 }
@@ -577,7 +584,11 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
               child: Container(
                 padding: EdgeInsets.all(cardPadding),
-                child: const Center(child: CircularProgressIndicator()),
+                child: Center(
+                  child: LoadingWidget(
+                    color: widget.themeService.primaryColor,
+                  ),
+                ),
               ),
             );
           }
@@ -1049,7 +1060,12 @@ class _DashboardPageState extends State<DashboardPage> {
                 icon: Icons.person_add,
                 label: 'Add Teacher',
                 onPressed: () {
-                  context.goToTeachers(widget.schoolId);
+                  AddEditTeacherDialog.show(
+                    context: context,
+                    schoolId: widget.schoolId,
+                    themeService: widget.themeService,
+                    firestoreService: widget.firestoreService,
+                  );
                 },
                 color: widget.themeService.secondaryColor,
                 isMobile: isMobile,
@@ -1061,7 +1077,12 @@ class _DashboardPageState extends State<DashboardPage> {
                 icon: Icons.group_add,
                 label: 'Add Students',
                 onPressed: () {
-                  context.goToStudents(widget.schoolId);
+                  AddEditStudentDialog.show(
+                    context: context,
+                    schoolId: widget.schoolId,
+                    themeService: widget.themeService,
+                    firestoreService: widget.firestoreService,
+                  );
                 },
                 color: widget.themeService.secondaryColor,
                 isMobile: isMobile,
@@ -1405,7 +1426,7 @@ class _DashboardAppBar extends StatelessWidget {
                 return const SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingWidget(size: 24, strokeWidth: 2),
                 );
               }
 

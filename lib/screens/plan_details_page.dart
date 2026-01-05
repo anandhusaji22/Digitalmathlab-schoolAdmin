@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_widget.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../services/theme_service.dart';
@@ -94,7 +95,11 @@ class _PlanDetailsContent extends StatelessWidget {
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting &&
                 !snapshot.hasData) {
-              return const Center(child: CircularProgressIndicator());
+              return Center(
+                child: LoadingWidget(
+                  color: themeService.primaryColor,
+                ),
+              );
             }
             if (snapshot.hasError) {
               return Center(

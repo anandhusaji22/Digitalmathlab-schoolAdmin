@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/firestore_service.dart';
+import '../widgets/loading_widget.dart';
 import '../models/teacher.dart';
 import '../models/student.dart';
 import '../models/class_model.dart';
@@ -28,7 +29,7 @@ class TeacherLoader extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(
-              child: CircularProgressIndicator(),
+              child: LoadingWidget(),
             ),
           );
         }
@@ -61,7 +62,7 @@ class StudentLoader extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(
-              child: CircularProgressIndicator(),
+              child: LoadingWidget(),
             ),
           );
         }
@@ -94,7 +95,7 @@ class ClassLoader extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(
-              child: CircularProgressIndicator(),
+              child: LoadingWidget(),
             ),
           );
         }
@@ -127,7 +128,7 @@ class PrincipalLoader extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(
-              child: CircularProgressIndicator(),
+              child: LoadingWidget(),
             ),
           );
         }

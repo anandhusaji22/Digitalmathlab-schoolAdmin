@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:school_admin_panel/widgets/loading_widget.dart';
 import '../models/class_model.dart';
 import '../models/plan.dart';
 import '../models/student.dart';
@@ -299,10 +300,14 @@ class _AddEditClassPageState extends State<AddEditClassPage> {
                 future: widget.firestoreService.getAllPlans(),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Card(
+                    return Card(
                       child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Center(child: CircularProgressIndicator()),
+                        padding: const EdgeInsets.all(16),
+                        child: Center(
+                          child: LoadingWidget(
+                            color: widget.themeService.primaryColor,
+                          ),
+                        ),
                       ),
                     );
                   }
@@ -466,9 +471,10 @@ class _AddEditClassPageState extends State<AddEditClassPage> {
                     ? const SizedBox(
                         height: 20,
                         width: 20,
-                        child: CircularProgressIndicator(
+                        child: LoadingWidget(
+                          size: 20,
                           strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                          color: Colors.white,
                         ),
                       )
                     : Text(

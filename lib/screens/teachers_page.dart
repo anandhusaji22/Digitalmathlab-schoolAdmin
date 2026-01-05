@@ -9,6 +9,8 @@ import '../router/app_router.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
 import '../widgets/web_safe_image.dart';
+import '../widgets/loading_widget.dart';
+import '../widgets/add_edit_teacher_dialog.dart';
 
 class TeachersPage extends StatefulWidget {
   final String schoolId;
@@ -57,7 +59,12 @@ class _TeachersPageState extends State<TeachersPage> {
                     themeService: widget.themeService,
                     title: 'Teachers',
                     onAddPressed: () {
-                      context.goToAddEditTeacher(widget.schoolId);
+                      AddEditTeacherDialog.show(
+                        context: context,
+                        schoolId: widget.schoolId,
+                        themeService: widget.themeService,
+                        firestoreService: widget.firestoreService,
+                      );
                     },
                   ),
                   // Scrollable Content
@@ -114,7 +121,12 @@ class _TeachersPageState extends State<TeachersPage> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          context.goToAddEditTeacher(widget.schoolId);
+          AddEditTeacherDialog.show(
+            context: context,
+            schoolId: widget.schoolId,
+            themeService: widget.themeService,
+            firestoreService: widget.firestoreService,
+          );
         },
         backgroundColor: widget.themeService.primaryColor,
         child: const Icon(Icons.add, color: Colors.white),
@@ -134,20 +146,9 @@ class _TeachersPageState extends State<TeachersPage> {
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
           return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CircularProgressIndicator(
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    widget.themeService.primaryColor,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Loading teachers...',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 16),
-                ),
-              ],
+            child: LoadingWidget(
+              message: 'Loading teachers...',
+              color: widget.themeService.primaryColor,
             ),
           );
         }
@@ -251,24 +252,24 @@ class _TeachersPageState extends State<TeachersPage> {
                     ),
                   ),
                   SizedBox(width: isMobile ? 12 : 16),
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      context.goToAddEditTeacher(widget.schoolId);
-                    },
-                    icon: const Icon(Icons.add, color: Colors.white, size: 20),
-                    label: const Text('Add Teacher'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: widget.themeService.primaryColor,
-                      foregroundColor: Colors.white,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isMobile ? 12 : 16,
-                        vertical: isMobile ? 10 : 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                  ),
+                  // ElevatedButton.icon(
+                  //   onPressed: () {
+                  //     context.goToAddEditTeacher(widget.schoolId);
+                  //   },
+                  //   icon: const Icon(Icons.add, color: Colors.white, size: 20),
+                  //   label: const Text('Add Teacher'),
+                  //   style: ElevatedButton.styleFrom(
+                  //     backgroundColor: widget.themeService.primaryColor,
+                  //     foregroundColor: Colors.white,
+                  //     padding: EdgeInsets.symmetric(
+                  //       horizontal: isMobile ? 12 : 16,
+                  //       vertical: isMobile ? 10 : 12,
+                  //     ),
+                  //     shape: RoundedRectangleBorder(
+                  //       borderRadius: BorderRadius.circular(8),
+                  //     ),
+                  //   ),
+                  // ),
                 ],
               ),
             ),
@@ -475,10 +476,8 @@ class _TeachersPageState extends State<TeachersPage> {
                             return Center(
                               child: Padding(
                                 padding: const EdgeInsets.all(20),
-                                child: CircularProgressIndicator(
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    widget.themeService.primaryColor,
-                                  ),
+                                child: LoadingWidget(
+                                  color: widget.themeService.primaryColor,
                                 ),
                               ),
                             );
@@ -557,13 +556,18 @@ class _TeachersPageState extends State<TeachersPage> {
                                                       ),
                                                       color:
                                                           Colors.grey.shade600,
-                                                      onPressed: () {
-                                                        context
-                                                            .goToAddEditTeacher(
-                                                              widget.schoolId,
-                                                              teacherId: teacher
-                                                                  .teacherId,
-                                                            );
+                                                      onPressed: () async {
+                                                        final teacherData = await widget.firestoreService
+                                                            .getTeacher(widget.schoolId, teacher.teacherId);
+                                                        if (context.mounted && teacherData != null) {
+                                                          AddEditTeacherDialog.show(
+                                                            context: context,
+                                                            schoolId: widget.schoolId,
+                                                            themeService: widget.themeService,
+                                                            firestoreService: widget.firestoreService,
+                                                            teacher: teacherData,
+                                                          );
+                                                        }
                                                       },
                                                     ),
                                                     IconButton(
@@ -827,13 +831,18 @@ class _TeachersPageState extends State<TeachersPage> {
                                                             .shade700,
                                                         padding:
                                                             EdgeInsets.zero,
-                                                        onPressed: () {
-                                                          context
-                                                              .goToAddEditTeacher(
-                                                                widget.schoolId,
-                                                                teacherId: teacher
-                                                                    .teacherId,
-                                                              );
+                                                        onPressed: () async {
+                                                          final teacherData = await widget.firestoreService
+                                                              .getTeacher(widget.schoolId, teacher.teacherId);
+                                                          if (context.mounted && teacherData != null) {
+                                                            AddEditTeacherDialog.show(
+                                                              context: context,
+                                                              schoolId: widget.schoolId,
+                                                              themeService: widget.themeService,
+                                                              firestoreService: widget.firestoreService,
+                                                              teacher: teacherData,
+                                                            );
+                                                          }
                                                         },
                                                       ),
                                                     ),
@@ -1077,7 +1086,7 @@ class _PageAppBar extends StatelessWidget {
                 return const SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingWidget(size: 24, strokeWidth: 2),
                 );
               }
 

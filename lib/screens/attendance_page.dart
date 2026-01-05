@@ -10,6 +10,7 @@ import '../services/screen_tracker_mixin.dart';
 import '../router/app_router.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
+import '../widgets/loading_widget.dart';
 
 class AttendancePage extends StatefulWidget {
   final String schoolId;
@@ -383,7 +384,11 @@ class _AttendancePageState extends State<AttendancePage>
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: LoadingWidget(
+          color: widget.themeService.primaryColor,
+        ),
+      );
     }
 
     if (_errorMessage != null) {
@@ -568,9 +573,10 @@ class _AttendancePageState extends State<AttendancePage>
               SizedBox(
                 width: 20,
                 height: 20,
-                child: CircularProgressIndicator(
+                child: LoadingWidget(
+                  size: 20,
                   strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(color),
+                  color: color,
                 ),
               )
             else

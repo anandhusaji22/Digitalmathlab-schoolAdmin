@@ -5,6 +5,7 @@ import '../services/admin_analytics_repository.dart';
 import '../services/screen_tracker_mixin.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
+import '../widgets/loading_widget.dart';
 
 class AnalyticsDashboard extends StatefulWidget {
   const AnalyticsDashboard({super.key});
@@ -102,7 +103,7 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard>
         ],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: LoadingWidget())
           : _errorMessage != null
               ? Center(
                   child: Padding(

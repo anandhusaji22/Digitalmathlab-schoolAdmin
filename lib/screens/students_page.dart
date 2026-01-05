@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import '../models/student.dart';
 import '../models/principal.dart';
+import '../models/class_model.dart';
 import '../services/firestore_service.dart';
 import '../services/theme_service.dart';
 import '../router/app_router.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
 import '../widgets/web_safe_image.dart';
+import '../widgets/loading_widget.dart';
+import '../widgets/add_edit_student_dialog.dart';
 
 class StudentsPage extends StatefulWidget {
   final String schoolId;
@@ -25,6 +29,14 @@ class StudentsPage extends StatefulWidget {
 }
 
 class _StudentsPageState extends State<StudentsPage> {
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +68,12 @@ class _StudentsPageState extends State<StudentsPage> {
                     themeService: widget.themeService,
                     title: 'Students',
                     onAddPressed: () {
-                      context.goToAddEditStudent(widget.schoolId);
+                      AddEditStudentDialog.show(
+                        context: context,
+                        schoolId: widget.schoolId,
+                        themeService: widget.themeService,
+                        firestoreService: widget.firestoreService,
+                      );
                     },
                   ),
                   // Scrollable Content
@@ -94,7 +111,12 @@ class _StudentsPageState extends State<StudentsPage> {
       body: _buildStudentsContent(isMobile: isMobile, isTablet: isTablet),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          context.goToAddEditStudent(widget.schoolId);
+          AddEditStudentDialog.show(
+            context: context,
+            schoolId: widget.schoolId,
+            themeService: widget.themeService,
+            firestoreService: widget.firestoreService,
+          );
         },
         backgroundColor: widget.themeService.primaryColor,
         child: const Icon(Icons.add, color: Colors.white),
@@ -104,185 +126,654 @@ class _StudentsPageState extends State<StudentsPage> {
 
   Widget _buildStudentsContent({required bool isMobile, required bool isTablet}) {
     return StreamBuilder<List<Student>>(
-        stream: widget.firestoreService.getStudents(widget.schoolId),
-        builder: (context, snapshot) {
-          // Show loading only if we have no data and are waiting
-          if (snapshot.connectionState == ConnectionState.waiting && 
-              !snapshot.hasData) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircularProgressIndicator(
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      widget.themeService.primaryColor,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Loading students...',
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 16,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.error_outline,
-                    size: 64,
-                    color: Colors.red.shade300,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Error loading students',
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.grey.shade700,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${snapshot.error}',
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 14,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            );
-          }
-
-          final students = snapshot.data ?? [];
-
-          if (students.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.people_outline,
-                    size: 64,
-                    color: Colors.grey.shade400,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'No students found',
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      context.goToAddEditStudent(widget.schoolId);
-                    },
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add Student'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: widget.themeService.primaryColor,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          return ListView.builder(
-            padding: EdgeInsets.all(isMobile ? 12 : 16),
-            itemCount: students.length,
-            itemBuilder: (context, index) {
-              final student = students[index];
-              return Card(
-                margin: const EdgeInsets.only(bottom: 12),
-                elevation: 2,
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: widget.themeService.primaryColor,
-                    child: Text(
-                      student.name.isNotEmpty
-                          ? student.name[0].toUpperCase()
-                          : 'S',
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  ),
-                  title: Text(
-                    student.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 4),
-                      Text('ID: ${student.studentUniqueId}'),
-                      if (student.rollNumber != null)
-                        Text('Roll No: ${student.rollNumber}'),
-                      if (student.enrolledClass != null)
-                        Text('Class: ${student.enrolledClass}'),
-                      Text(
-                        'Enrolled: ${_formatDate(student.enrolledAt)}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                    ],
-                  ),
-                  trailing: PopupMenuButton(
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(
-                        value: 'edit',
-                        child: Row(
-                          children: [
-                            Icon(Icons.edit, size: 20),
-                            SizedBox(width: 8),
-                            Text('Edit'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.delete, size: 20, color: Colors.red),
-                            SizedBox(width: 8),
-                            Text('Delete', style: TextStyle(color: Colors.red)),
-                          ],
-                        ),
-                      ),
-                    ],
-                    onSelected: (value) {
-                      if (value == 'edit') {
-                        context.goToAddEditStudent(widget.schoolId, studentId: student.studentId);
-                      } else if (value == 'delete') {
-                        _showDeleteDialog(student);
-                      }
-                    },
-                  ),
-                  isThreeLine: true,
-                ),
-              );
-            },
+      stream: widget.firestoreService.getStudents(widget.schoolId),
+      builder: (context, snapshot) {
+        // Show loading only if we have no data and are waiting
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return Center(
+            child: LoadingWidget(
+              message: 'Loading students...',
+              color: widget.themeService.primaryColor,
+            ),
           );
-        },
-    );
-  }
+        }
 
-  String _formatDate(DateTime date) {
-    return '${date.day}/${date.month}/${date.year}';
+        if (snapshot.hasError) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 64,
+                  color: Colors.red.shade300,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Error loading students',
+                  style: TextStyle(
+                    fontSize: 18,
+                    color: Colors.grey.shade700,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${snapshot.error}',
+                  style: TextStyle(
+                    color: Colors.grey.shade600,
+                    fontSize: 14,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          );
+        }
+
+        final allStudents = snapshot.data ?? [];
+        
+        // Filter students based on search query
+        final students = _searchQuery.isEmpty
+            ? allStudents
+            : allStudents.where((student) {
+                final query = _searchQuery.toLowerCase();
+                return student.name.toLowerCase().contains(query) ||
+                    (student.rollNumber?.toLowerCase().contains(query) ?? false) ||
+                    student.studentUniqueId.toLowerCase().contains(query) ||
+                    (student.phone?.toLowerCase().contains(query) ?? false);
+              }).toList();
+
+        if (allStudents.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.people_outline,
+                  size: 64,
+                  color: Colors.grey.shade400,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'No students found',
+                  style: TextStyle(
+                    fontSize: 18,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    AddEditStudentDialog.show(
+                      context: context,
+                      schoolId: widget.schoolId,
+                      themeService: widget.themeService,
+                      firestoreService: widget.firestoreService,
+                    );
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add Student'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: widget.themeService.primaryColor,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Container(
+          margin: EdgeInsets.all(isMobile ? 12 : 20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.grey.withValues(alpha: 0.1),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              // Top section with count and search
+              Padding(
+                padding: EdgeInsets.all(isMobile ? 16 : 20),
+                child: Row(
+                  children: [
+                    Text(
+                      'All Students (${students.length})',
+                      style: TextStyle(
+                        fontSize: isMobile ? 16 : 18,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      width: isMobile ? 200 : 300,
+                      height: isMobile ? 36 : 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.search,
+                            color: Colors.grey.shade600,
+                            size: isMobile ? 18 : 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _searchController,
+                              onChanged: (value) {
+                                setState(() {
+                                  _searchQuery = value;
+                                });
+                              },
+                              decoration: InputDecoration(
+                                hintText: 'Search Students...',
+                                hintStyle: TextStyle(
+                                  color: Colors.grey.shade500,
+                                  fontSize: isMobile ? 14 : 15,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                              ),
+                              style: TextStyle(
+                                fontSize: isMobile ? 14 : 15,
+                                color: Colors.grey.shade800,
+                              ),
+                            ),
+                          ),
+                          if (_searchQuery.isNotEmpty)
+                            IconButton(
+                              icon: Icon(
+                                Icons.clear,
+                                size: isMobile ? 18 : 20,
+                                color: Colors.grey.shade600,
+                              ),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() {
+                                  _searchQuery = '';
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Table header (desktop only)
+              if (!isMobile)
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 16 : 20,
+                    vertical: isMobile ? 12 : 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: Colors.grey.shade200,
+                        width: 1,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          'Student',
+                          style: GoogleFonts.outfit(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          'Roll Number',
+                          style: GoogleFonts.outfit(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          'Class',
+                          style: GoogleFonts.outfit(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          'Contact',
+                          style: GoogleFonts.outfit(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 80,
+                        child: Text(
+                          'Actions',
+                          style: GoogleFonts.outfit(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              // Table rows
+              Expanded(
+                child: StreamBuilder<List<ClassModel>>(
+                  stream: widget.firestoreService.getClasses(widget.schoolId),
+                  builder: (context, classesSnapshot) {
+                    // Handle errors
+                    if (classesSnapshot.hasError) {
+                      return Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Center(
+                          child: Text(
+                            'Error loading classes: ${classesSnapshot.error}',
+                            style: TextStyle(color: Colors.red.shade300),
+                          ),
+                        ),
+                      );
+                    }
+
+                    // Show loading only if we have no data and are waiting
+                    if (classesSnapshot.connectionState ==
+                            ConnectionState.waiting &&
+                        !classesSnapshot.hasData) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: LoadingWidget(
+                            color: widget.themeService.primaryColor,
+                          ),
+                        ),
+                      );
+                    }
+
+                    final allClasses = classesSnapshot.data ?? [];
+
+                    if (students.isEmpty && _searchQuery.isNotEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.all(40),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.search_off,
+                                size: 48,
+                                color: Colors.grey.shade400,
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                'No students found matching "$_searchQuery"',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+
+                    return ListView.builder(
+                      itemCount: students.length,
+                      itemBuilder: (context, index) {
+                      final student = students[index];
+
+                      // Find enrolled class
+                      ClassModel? enrolledClass;
+                      if (student.enrolledClass != null && allClasses.isNotEmpty) {
+                        try {
+                          enrolledClass = allClasses.firstWhere(
+                            (c) => c.classId == student.enrolledClass,
+                            orElse: () => allClasses.firstWhere(
+                              (c) => c.classNumber.toString() == student.enrolledClass,
+                              orElse: () => allClasses.firstWhere(
+                                (c) => c.className == student.enrolledClass,
+                                orElse: () => allClasses.first,
+                              ),
+                            ),
+                          );
+                        } catch (e) {
+                          enrolledClass = null;
+                        }
+                      }
+
+                      final className = enrolledClass != null
+                          ? (enrolledClass.className.isNotEmpty
+                              ? enrolledClass.className
+                              : enrolledClass.classNumber > 0
+                                  ? 'Class ${enrolledClass.classNumber}'
+                                  : enrolledClass.classId)
+                          : student.enrolledClass ?? 'Not Assigned';
+
+                      return Container(
+                        constraints: const BoxConstraints(minHeight: 80),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border(
+                            bottom: BorderSide(
+                              color: Colors.grey.shade200,
+                              width: 1,
+                            ),
+                          ),
+                        ),
+                        child: isMobile
+                            ? Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isMobile ? 16 : 20,
+                                  vertical: isMobile ? 12 : 16,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            student.name.isNotEmpty
+                                                ? student.name
+                                                : 'Unnamed Student',
+                                            style: GoogleFonts.outfit(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                        Row(
+                                          children: [
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.edit,
+                                                size: 20,
+                                              ),
+                                              color: Colors.grey.shade600,
+                                              onPressed: () async {
+                                                final studentData =
+                                                    await widget.firestoreService
+                                                        .getStudent(
+                                                  widget.schoolId,
+                                                  student.studentId,
+                                                );
+                                                if (context.mounted &&
+                                                    studentData != null) {
+                                                  AddEditStudentDialog.show(
+                                                    context: context,
+                                                    schoolId: widget.schoolId,
+                                                    themeService:
+                                                        widget.themeService,
+                                                    firestoreService: widget
+                                                        .firestoreService,
+                                                    student: studentData,
+                                                  );
+                                                }
+                                              },
+                                            ),
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.delete,
+                                                size: 20,
+                                              ),
+                                              color: Colors.red,
+                                              onPressed: () {
+                                                _showDeleteDialog(student);
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    if (student.rollNumber != null &&
+                                        student.rollNumber!.isNotEmpty) ...[
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.badge,
+                                            size: 14,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            'Roll No: ${student.rollNumber}',
+                                            style: GoogleFonts.outfit(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w300,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                    ],
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.class_,
+                                          size: 14,
+                                          color: Colors.grey.shade600,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          className,
+                                          style: GoogleFonts.outfit(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w300,
+                                            color: Colors.grey.shade700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (student.phone != null &&
+                                        student.phone!.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.phone,
+                                            size: 14,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            student.phone!,
+                                            style: GoogleFonts.outfit(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w300,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              )
+                            : Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isMobile ? 16 : 20,
+                                  vertical: isMobile ? 12 : 16,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    // Student name column
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        student.name.isNotEmpty
+                                            ? student.name
+                                            : 'Unnamed Student',
+                                        style: GoogleFonts.outfit(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w300,
+                                        ),
+                                      ),
+                                    ),
+                                    // Roll Number column
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        student.rollNumber ?? 'N/A',
+                                        style: GoogleFonts.outfit(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w300,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                    // Class column
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        className,
+                                        style: GoogleFonts.outfit(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w300,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                    // Contact column
+                                    Expanded(
+                                      flex: 2,
+                                      child: student.phone != null &&
+                                              student.phone!.isNotEmpty
+                                          ? Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.phone,
+                                                  size: 14,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Flexible(
+                                                  child: Text(
+                                                    student.phone!,
+                                                    style: GoogleFonts.outfit(
+                                                      fontSize: 14,
+                                                      fontWeight: FontWeight.w300,
+                                                      color: Colors.grey.shade700,
+                                                    ),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : Text(
+                                              'N/A',
+                                              style: GoogleFonts.outfit(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w300,
+                                                color: Colors.grey.shade400,
+                                              ),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                    ),
+                                    // Actions column
+                                    SizedBox(
+                                      width: 80,
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.edit,
+                                              size: 20,
+                                            ),
+                                            color: Colors.grey.shade600,
+                                            onPressed: () async {
+                                              final studentData =
+                                                  await widget.firestoreService
+                                                      .getStudent(
+                                                widget.schoolId,
+                                                student.studentId,
+                                              );
+                                              if (context.mounted &&
+                                                  studentData != null) {
+                                                AddEditStudentDialog.show(
+                                                  context: context,
+                                                  schoolId: widget.schoolId,
+                                                  themeService:
+                                                      widget.themeService,
+                                                  firestoreService: widget
+                                                      .firestoreService,
+                                                  student: studentData,
+                                                );
+                                              }
+                                            },
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.delete,
+                                              size: 20,
+                                            ),
+                                            color: Colors.red,
+                                            onPressed: () {
+                                              _showDeleteDialog(student);
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                      );
+                    },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   void _showDeleteDialog(Student student) {
@@ -451,7 +942,7 @@ class _PageAppBar extends StatelessWidget {
                 return const SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingWidget(size: 24, strokeWidth: 2),
                 );
               }
 

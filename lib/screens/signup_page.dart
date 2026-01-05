@@ -11,6 +11,7 @@ import '../models/permissions.dart';
 import '../models/contact_details.dart';
 import '../models/plan_limits.dart';
 import '../router/app_router.dart';
+import '../widgets/loading_widget.dart';
 
 class SignupPage extends StatefulWidget {
   final ThemeService themeService;
@@ -383,11 +384,10 @@ class _SignupPageState extends State<SignupPage> {
                                   ? const SizedBox(
                                       height: 20,
                                       width: 20,
-                                      child: CircularProgressIndicator(
+                                      child: LoadingWidget(
+                                        size: 20,
                                         strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(
-                                          Colors.white,
-                                        ),
+                                        color: Colors.white,
                                       ),
                                     )
                                   : const Text(

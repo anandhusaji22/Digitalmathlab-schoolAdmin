@@ -4,6 +4,7 @@ import '../services/firestore_service.dart';
 import '../services/theme_service.dart';
 import '../router/app_router.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/loading_widget.dart';
 
 class ClassesPage extends StatefulWidget {
   final String schoolId;
@@ -43,23 +44,9 @@ class _ClassesPageState extends State<ClassesPage> {
           if (snapshot.connectionState == ConnectionState.waiting && 
               !snapshot.hasData) {
             return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircularProgressIndicator(
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      widget.themeService.primaryColor,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Loading classes...',
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 16,
-                    ),
-                  ),
-                ],
+              child: LoadingWidget(
+                message: 'Loading classes...',
+                color: widget.themeService.primaryColor,
               ),
             );
           }

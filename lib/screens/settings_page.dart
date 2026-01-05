@@ -13,6 +13,7 @@ import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
 import '../router/app_router.dart';
 import '../config/server_config.dart';
+import '../widgets/loading_widget.dart';
 
 class SettingsPage extends StatefulWidget {
   final ThemeService themeService;
@@ -496,9 +497,10 @@ class _SettingsPageState extends State<SettingsPage> {
               SizedBox(
                 width: 20,
                 height: 20,
-                child: CircularProgressIndicator(
+                child: LoadingWidget(
+                  size: 20,
                   strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                  color: Colors.white,
                 ),
               ),
               SizedBox(width: 16),
@@ -1275,7 +1277,7 @@ class _PageAppBar extends StatelessWidget {
                 return const SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingWidget(size: 24, strokeWidth: 2),
                 );
               }
 
@@ -1478,8 +1480,8 @@ class _LoadingDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(
-              valueColor: AlwaysStoppedAnimation<Color>(primaryColor),
+            LoadingWidget(
+              color: primaryColor,
             ),
             const SizedBox(height: 24),
             Text(
