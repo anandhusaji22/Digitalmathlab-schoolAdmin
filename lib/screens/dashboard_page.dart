@@ -12,7 +12,6 @@ import '../models/teacher.dart';
 import '../models/class_model.dart';
 import '../services/auth_service.dart';
 import '../router/app_router.dart';
-import '../widgets/web_safe_image.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/add_edit_teacher_dialog.dart';
 import '../widgets/add_edit_student_dialog.dart';
@@ -38,6 +37,15 @@ class _DashboardPageState extends State<DashboardPage> {
   final GlobalKey _planSectionKey = GlobalKey();
   final AuthService _authService = AuthService();
 
+  // Global search
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  final LayerLink _searchLayerLink = LayerLink();
+  OverlayEntry? _searchOverlayEntry;
+  List<Student> _allStudents = [];
+  List<Teacher> _allTeachers = [];
+  List<Map<String, dynamic>> _searchResults = [];
+
   @override
   void initState() {
     super.initState();
@@ -45,6 +53,199 @@ class _DashboardPageState extends State<DashboardPage> {
     print('School ID: ${widget.schoolId}');
     // Listen to school stream to check isActive status
     _checkActiveStatus();
+    // Load data for search
+    _loadSearchData();
+    // Listen to search changes
+    _searchController.addListener(_onSearchChanged);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
+  }
+
+  Future<void> _loadSearchData() async {
+    // Load students
+    widget.firestoreService.getStudents(widget.schoolId).listen((students) {
+      if (mounted) {
+        setState(() {
+          _allStudents = students;
+        });
+      }
+    });
+
+    // Load teachers
+    widget.firestoreService.getTeachers(widget.schoolId).listen((teachers) {
+      if (mounted) {
+        setState(() {
+          _allTeachers = teachers;
+        });
+      }
+    });
+  }
+
+  void _onSearchChanged() {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) {
+      setState(() {
+        _searchResults = [];
+      });
+      _removeSearchOverlay();
+      return;
+    }
+
+    final results = <Map<String, dynamic>>[];
+
+    // Search students
+    for (final student in _allStudents) {
+      if (student.name.toLowerCase().contains(query) ||
+          (student.studentUniqueId.toLowerCase().contains(query)) ||
+          (student.rollNumber?.toLowerCase().contains(query) ?? false)) {
+        results.add({
+          'type': 'student',
+          'data': student,
+          'title': student.name,
+          'subtitle': 'Student • ${student.studentUniqueId}',
+          'icon': Icons.person,
+        });
+      }
+    }
+
+    // Search teachers
+    for (final teacher in _allTeachers) {
+      if (teacher.name.toLowerCase().contains(query) ||
+          teacher.email.toLowerCase().contains(query) ||
+          teacher.teacherUniqueId.toLowerCase().contains(query)) {
+        results.add({
+          'type': 'teacher',
+          'data': teacher,
+          'title': teacher.name,
+          'subtitle': 'Teacher • ${teacher.teacherUniqueId}',
+          'icon': Icons.school,
+        });
+      }
+    }
+
+    setState(() {
+      _searchResults = results.take(10).toList(); // Limit to 10 results
+    });
+
+    if (_searchResults.isNotEmpty && _searchFocusNode.hasFocus) {
+      _showSearchOverlay();
+    } else {
+      _removeSearchOverlay();
+    }
+  }
+
+  void _onSearchFocusChanged() {
+    if (_searchFocusNode.hasFocus && _searchResults.isNotEmpty) {
+      _showSearchOverlay();
+    } else if (!_searchFocusNode.hasFocus) {
+      // Delay removal to allow clicking on results
+      Future.delayed(const Duration(milliseconds: 200), () {
+        _removeSearchOverlay();
+      });
+    }
+  }
+
+  void _showSearchOverlay() {
+    _removeSearchOverlay();
+
+    _searchOverlayEntry = OverlayEntry(
+      builder: (context) => Positioned(
+        width: 400,
+        child: CompositedTransformFollower(
+          link: _searchLayerLink,
+          showWhenUnlinked: false,
+          offset: const Offset(0, 60),
+          child: Material(
+            elevation: 8,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              constraints: const BoxConstraints(maxHeight: 400),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                itemCount: _searchResults.length,
+                itemBuilder: (context, index) {
+                  final result = _searchResults[index];
+                  return ListTile(
+                    leading: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: _getTypeColor(
+                          result['type'],
+                        ).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        result['icon'] as IconData,
+                        color: _getTypeColor(result['type']),
+                        size: 20,
+                      ),
+                    ),
+                    title: Text(
+                      result['title'] as String,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      result['subtitle'] as String,
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                      ),
+                    ),
+                    onTap: () => _onSearchResultTap(result),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Overlay.of(context).insert(_searchOverlayEntry!);
+  }
+
+  void _removeSearchOverlay() {
+    _searchOverlayEntry?.remove();
+    _searchOverlayEntry = null;
+  }
+
+  Color _getTypeColor(String type) {
+    switch (type) {
+      case 'student':
+        return Colors.blue;
+      case 'teacher':
+        return Colors.green;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  void _onSearchResultTap(Map<String, dynamic> result) {
+    _removeSearchOverlay();
+    _searchController.clear();
+    _searchFocusNode.unfocus();
+
+    final type = result['type'] as String;
+
+    switch (type) {
+      case 'student':
+        // Navigate to students page
+        context.goToStudents(widget.schoolId);
+        break;
+      case 'teacher':
+        // Navigate to teachers page
+        context.goToTeachers(widget.schoolId);
+        break;
+    }
   }
 
   Future<void> _checkActiveStatus() async {
@@ -52,7 +253,9 @@ class _DashboardPageState extends State<DashboardPage> {
     try {
       final school = await widget.firestoreService.getSchool(widget.schoolId);
       if (school != null && !school.isActive) {
-        _forceLogout('Your plan has expired or is not active. Please contact support to renew your plan.');
+        _forceLogout(
+          'Your plan has expired or is not active. Please contact support to renew your plan.',
+        );
         return;
       }
     } catch (e) {
@@ -62,7 +265,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Future<void> _forceLogout(String message) async {
     if (!mounted) return;
-    
+
     // Show error message
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -71,10 +274,10 @@ class _DashboardPageState extends State<DashboardPage> {
         duration: const Duration(seconds: 5),
       ),
     );
-    
+
     // Sign out
     await _authService.signOut();
-    
+
     // Navigate to login
     if (mounted) {
       context.goToLogin();
@@ -84,6 +287,9 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    _removeSearchOverlay();
     super.dispose();
   }
 
@@ -95,19 +301,47 @@ class _DashboardPageState extends State<DashboardPage> {
     final isMobile = screenWidth < 600;
     final isTablet = screenWidth >= 600 && screenWidth < 1024;
     final isDesktop = screenWidth >= 1024;
-    
+
     // Responsive values
-    final horizontalPadding = isMobile ? 12.0 : isTablet ? 20.0 : 24.0;
-    final verticalPadding = isMobile ? 12.0 : isTablet ? 16.0 : 20.0;
-    final cardPadding = isMobile ? 16.0 : isTablet ? 20.0 : 24.0;
-    final sectionSpacing = isMobile ? 16.0 : isTablet ? 20.0 : 24.0;
-    final titleFontSize = isMobile ? 18.0 : isTablet ? 20.0 : 24.0;
-    final statCardCrossAxisCount = isMobile ? 2 : isTablet ? 3 : 4;
-    final statCardAspectRatio = isMobile ? 1.3 : isTablet ? 1.4 : 1.5;
-    
+    final horizontalPadding = isMobile
+        ? 12.0
+        : isTablet
+        ? 20.0
+        : 24.0;
+    final verticalPadding = isMobile
+        ? 12.0
+        : isTablet
+        ? 16.0
+        : 20.0;
+    final cardPadding = isMobile
+        ? 16.0
+        : isTablet
+        ? 20.0
+        : 24.0;
+    final sectionSpacing = isMobile
+        ? 16.0
+        : isTablet
+        ? 20.0
+        : 24.0;
+    final titleFontSize = isMobile
+        ? 18.0
+        : isTablet
+        ? 20.0
+        : 24.0;
+    final statCardCrossAxisCount = isMobile
+        ? 2
+        : isTablet
+        ? 3
+        : 4;
+    final statCardAspectRatio = isMobile
+        ? 1.3
+        : isTablet
+        ? 1.4
+        : 1.5;
+
     // For desktop, use Row layout with permanent sidebar
     if (isDesktop) {
-    return Scaffold(
+      return Scaffold(
         body: Row(
           children: [
             // Permanent Sidebar
@@ -125,11 +359,16 @@ class _DashboardPageState extends State<DashboardPage> {
                     schoolId: widget.schoolId,
                     firestoreService: widget.firestoreService,
                     themeService: widget.themeService,
+                    searchController: _searchController,
+                    searchFocusNode: _searchFocusNode,
+                    searchLayerLink: _searchLayerLink,
                   ),
                   // Scrollable Content
                   Expanded(
                     child: Container(
-                      color: widget.themeService.primaryColor.withValues(alpha: 0.05),
+                      color: widget.themeService.primaryColor.withValues(
+                        alpha: 0.05,
+                      ),
                       child: SingleChildScrollView(
                         controller: _scrollController,
                         padding: EdgeInsets.symmetric(
@@ -157,7 +396,7 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
       );
     }
-    
+
     // For mobile/tablet, use drawer
     return Scaffold(
       appBar: PreferredSize(
@@ -167,6 +406,9 @@ class _DashboardPageState extends State<DashboardPage> {
           firestoreService: widget.firestoreService,
           themeService: widget.themeService,
           isMobile: true,
+          searchController: _searchController,
+          searchFocusNode: _searchFocusNode,
+          searchLayerLink: _searchLayerLink,
         ),
       ),
       drawer: AppDrawer(
@@ -177,7 +419,7 @@ class _DashboardPageState extends State<DashboardPage> {
       body: Container(
         color: widget.themeService.primaryColor.withValues(alpha: 0.05),
         child: SingleChildScrollView(
-        controller: _scrollController,
+          controller: _scrollController,
           padding: EdgeInsets.symmetric(
             horizontal: horizontalPadding,
             vertical: verticalPadding,
@@ -215,47 +457,56 @@ class _DashboardPageState extends State<DashboardPage> {
         // Dashboard Title Section
         Padding(
           padding: EdgeInsets.only(bottom: isMobile ? 16 : 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-                    Text(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
                 'Dashboard',
                 style: GoogleFonts.outfit(
-                  fontSize: isMobile ? 28 : isTablet ? 32 : 36,
+                  fontSize: isMobile
+                      ? 28
+                      : isTablet
+                      ? 32
+                      : 36,
                   fontWeight: FontWeight.w600,
-                  color:  widget.themeService.textColor,
+                  color: widget.themeService.textColor,
                 ),
               ),
               SizedBox(height: isMobile ? 4 : 8),
-                    Text(
+              Text(
                 'Welcome back! Here\'s your school overview',
                 style: GoogleFonts.outfit(
                   fontSize: isMobile ? 14 : 16,
                   fontWeight: FontWeight.w400,
                   color: widget.themeService.textColor.withValues(alpha: 0.6),
-                      ),
-                    ),
-                  ],
                 ),
               ),
-        
-        
+            ],
+          ),
+        ),
+
         // Overview Section - Matching Figma Design
         Column(
           mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             // Overview Section Container
             Container(
-                width: double.infinity,
-              padding: EdgeInsets.all(isMobile ? 16 : isTablet ? 20 : 24),
-                decoration: BoxDecoration(
+              width: double.infinity,
+              padding: EdgeInsets.all(
+                isMobile
+                    ? 16
+                    : isTablet
+                    ? 20
+                    : 24,
+              ),
+              decoration: BoxDecoration(
                 color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   // Overview Title Row
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -268,11 +519,11 @@ class _DashboardPageState extends State<DashboardPage> {
                         color: const Color(0xFF262626),
                       ),
                       const SizedBox(width: 8),
-                    Text(
+                      Text(
                         'Overview',
                         style: GoogleFonts.outfit(
                           color: widget.themeService.textColor,
-                        fontSize: 24,
+                          fontSize: 24,
                           fontWeight: FontWeight.w400,
                         ),
                       ),
@@ -281,24 +532,44 @@ class _DashboardPageState extends State<DashboardPage> {
                   const SizedBox(height: 24),
                   // Overview Stats Cards
                   StreamBuilder<School>(
-                    stream: widget.firestoreService.getSchoolStream(widget.schoolId),
+                    stream: widget.firestoreService.getSchoolStream(
+                      widget.schoolId,
+                    ),
                     builder: (context, schoolSnapshot) {
                       return StreamBuilder<List<Teacher>>(
-                        stream: widget.firestoreService.getTeachers(widget.schoolId),
+                        stream: widget.firestoreService.getTeachers(
+                          widget.schoolId,
+                        ),
                         builder: (context, teachersSnapshot) {
                           return StreamBuilder<List<Student>>(
-                            stream: widget.firestoreService.getStudents(widget.schoolId),
+                            stream: widget.firestoreService.getStudents(
+                              widget.schoolId,
+                            ),
                             builder: (context, studentsSnapshot) {
                               return StreamBuilder<List<ClassModel>>(
-                                stream: widget.firestoreService.getClasses(widget.schoolId),
+                                stream: widget.firestoreService.getClasses(
+                                  widget.schoolId,
+                                ),
                                 builder: (context, classesSnapshot) {
-                                  final teachersCount = teachersSnapshot.data?.length ?? 0;
-                                  final studentsCount = studentsSnapshot.data?.length ?? 0;
-                                  final classesCount = classesSnapshot.data?.length ?? 0;
-                                  final activeSessions = schoolSnapshot.data?.usage.activeSessions ?? 0;
-                                  
+                                  final teachersCount =
+                                      teachersSnapshot.data?.length ?? 0;
+                                  final studentsCount =
+                                      studentsSnapshot.data?.length ?? 0;
+                                  final classesCount =
+                                      classesSnapshot.data?.length ?? 0;
+                                  final activeSessions =
+                                      schoolSnapshot
+                                          .data
+                                          ?.usage
+                                          .activeSessions ??
+                                      0;
+
                                   // Responsive layout: Wrap for mobile, 2x2 grid for tablet, Row for desktop
-                                  final spacing = isMobile ? 12.0 : isTablet ? 16.0 : 24.0;
+                                  final spacing = isMobile
+                                      ? 12.0
+                                      : isTablet
+                                      ? 16.0
+                                      : 24.0;
                                   if (isMobile) {
                                     return Wrap(
                                       spacing: spacing,
@@ -309,28 +580,32 @@ class _DashboardPageState extends State<DashboardPage> {
                                           value: teachersCount.toString(),
                                           icon: Icons.person,
                                           isMobile: true,
-                                          primaryColor: widget.themeService.primaryColor,
+                                          primaryColor:
+                                              widget.themeService.primaryColor,
                                         ),
                                         _OverviewStatCardFigma(
                                           title: 'Students',
                                           value: studentsCount.toString(),
                                           icon: Icons.child_care,
                                           isMobile: true,
-                                          primaryColor: widget.themeService.primaryColor,
+                                          primaryColor:
+                                              widget.themeService.primaryColor,
                                         ),
                                         _OverviewStatCardFigma(
                                           title: 'Active Sessions',
                                           value: activeSessions.toString(),
                                           icon: Icons.build,
                                           isMobile: true,
-                                          primaryColor: widget.themeService.primaryColor,
+                                          primaryColor:
+                                              widget.themeService.primaryColor,
                                         ),
                                         _OverviewStatCardFigma(
                                           title: 'Classes',
                                           value: classesCount.toString(),
                                           icon: Icons.school,
                                           isMobile: true,
-                                          primaryColor: widget.themeService.primaryColor,
+                                          primaryColor:
+                                              widget.themeService.primaryColor,
                                         ),
                                       ],
                                     );
@@ -346,7 +621,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 value: teachersCount.toString(),
                                                 icon: Icons.person,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -356,7 +633,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 value: studentsCount.toString(),
                                                 icon: Icons.child_care,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                           ],
@@ -367,10 +646,13 @@ class _DashboardPageState extends State<DashboardPage> {
                                             Expanded(
                                               child: _OverviewStatCardFigma(
                                                 title: 'Active Sessions',
-                                                value: activeSessions.toString(),
+                                                value: activeSessions
+                                                    .toString(),
                                                 icon: Icons.build,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -380,7 +662,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 value: classesCount.toString(),
                                                 icon: Icons.school,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                           ],
@@ -391,12 +675,17 @@ class _DashboardPageState extends State<DashboardPage> {
                                     return LayoutBuilder(
                                       builder: (context, constraints) {
                                         // Calculate spacing based on available width
-                                        final availableWidth = constraints.maxWidth;
-                                        final spacing = availableWidth > 1200 ? 24.0 : 16.0;
-                                        
+                                        final availableWidth =
+                                            constraints.maxWidth;
+                                        final spacing = availableWidth > 1200
+                                            ? 24.0
+                                            : 16.0;
+
                                         return Row(
-                                          mainAxisAlignment: MainAxisAlignment.start,
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
                                             Expanded(
                                               child: _OverviewStatCardFigma(
@@ -404,7 +693,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 value: teachersCount.toString(),
                                                 icon: Icons.person,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -414,17 +705,22 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 value: studentsCount.toString(),
                                                 icon: Icons.child_care,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                             SizedBox(width: spacing),
                                             Expanded(
                                               child: _OverviewStatCardFigma(
                                                 title: 'Active Sessions',
-                                                value: activeSessions.toString(),
+                                                value: activeSessions
+                                                    .toString(),
                                                 icon: Icons.build,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -434,7 +730,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 value: classesCount.toString(),
                                                 icon: Icons.school,
                                                 isMobile: false,
-                                                primaryColor: widget.themeService.primaryColor,
+                                                primaryColor: widget
+                                                    .themeService
+                                                    .primaryColor,
                                               ),
                                             ),
                                           ],
@@ -455,55 +753,55 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ],
         ),
-        
+
         SizedBox(height: sectionSpacing),
-        
+
         // Plan Details and Admin Profile Row
         isMobile || isTablet
-          ? Column(
-              children: [
-                // Plan Details Section
-                _buildPlanDetailsCard(
-                  isMobile: isMobile,
-                  isTablet: isTablet,
-                  cardPadding: cardPadding,
-                ),
-                SizedBox(height: sectionSpacing),
-                // Admin Profile Section
-                _buildAdminProfileCard(
-                  isMobile: isMobile,
-                  isTablet: isTablet,
-                  cardPadding: cardPadding,
-                ),
-              ],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Plan Details Section - Left Side
-                Expanded(
-                  child: _buildPlanDetailsCard(
+            ? Column(
+                children: [
+                  // Plan Details Section
+                  _buildPlanDetailsCard(
                     isMobile: isMobile,
                     isTablet: isTablet,
                     cardPadding: cardPadding,
                   ),
-                ),
-                SizedBox(width: sectionSpacing),
-                // Admin Profile Section - Right Side
-                Expanded(
-                  child: _buildAdminProfileCard(
+                  SizedBox(height: sectionSpacing),
+                  // Admin Profile Section
+                  _buildAdminProfileCard(
                     isMobile: isMobile,
                     isTablet: isTablet,
                     cardPadding: cardPadding,
                   ),
-                ),
-              ],
-            ),
-        
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Plan Details Section - Left Side
+                  Expanded(
+                    child: _buildPlanDetailsCard(
+                      isMobile: isMobile,
+                      isTablet: isTablet,
+                      cardPadding: cardPadding,
+                    ),
+                  ),
+                  SizedBox(width: sectionSpacing),
+                  // Admin Profile Section - Right Side
+                  Expanded(
+                    child: _buildAdminProfileCard(
+                      isMobile: isMobile,
+                      isTablet: isTablet,
+                      cardPadding: cardPadding,
+                    ),
+                  ),
+                ],
+              ),
+
         SizedBox(height: sectionSpacing),
-        
+
         SizedBox(height: sectionSpacing),
-        
+
         // Quick Actions Section
         _buildQuickActionsCard(
           isMobile: isMobile,
@@ -516,8 +814,18 @@ class _DashboardPageState extends State<DashboardPage> {
 
   String _formatDate(DateTime date) {
     final months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December'
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
     return '${months[date.month - 1]} ${date.day.toString().padLeft(2, '0')}, ${date.year}';
   }
@@ -528,108 +836,124 @@ class _DashboardPageState extends State<DashboardPage> {
     required double cardPadding,
   }) {
     return Container(
-              key: _planSectionKey,
-              child: StreamBuilder<School>(
-                stream: widget.firestoreService.getSchoolStream(widget.schoolId),
-                builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+      key: _planSectionKey,
+      child: StreamBuilder<School>(
+        stream: widget.firestoreService.getSchoolStream(widget.schoolId),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              !snapshot.hasData) {
             return Card(
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: widget.themeService.primaryColor, width: 1),
+                side: BorderSide(
+                  color: widget.themeService.primaryColor,
+                  width: 1,
+                ),
               ),
               child: Container(
                 padding: EdgeInsets.all(cardPadding),
                 child: Center(
-                  child: LoadingWidget(
-                    color: widget.themeService.primaryColor,
-                  ),
+                  child: LoadingWidget(color: widget.themeService.primaryColor),
                 ),
               ),
             );
-                }
-                if (snapshot.hasError) {
-                  // debugPrint('Dashboard - School Stream Error: ${snapshot.error}');
-                  return Card(
+          }
+          if (snapshot.hasError) {
+            // debugPrint('Dashboard - School Stream Error: ${snapshot.error}');
+            return Card(
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: widget.themeService.primaryColor, width: 1),
+                side: BorderSide(
+                  color: widget.themeService.primaryColor,
+                  width: 1,
+                ),
               ),
-                    child: Container(
+              child: Container(
                 padding: EdgeInsets.all(cardPadding),
-                      child: Text(
-                        'Error loading plan details: ${snapshot.error}',
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    ),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const SizedBox.shrink();
-                }
-                final school = snapshot.data!;
-          
+                child: Text(
+                  'Error loading plan details: ${snapshot.error}',
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ),
+            );
+          }
+          if (!snapshot.hasData) {
+            return const SizedBox.shrink();
+          }
+          final school = snapshot.data!;
+
           // Check if school is active - force logout if not
           if (!school.isActive) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              _forceLogout('Your plan has expired or is not active. Please contact support to renew your plan.');
+              _forceLogout(
+                'Your plan has expired or is not active. Please contact support to renew your plan.',
+              );
             });
             return Card(
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: widget.themeService.primaryColor, width: 1),
+                side: BorderSide(
+                  color: widget.themeService.primaryColor,
+                  width: 1,
+                ),
               ),
               child: Container(
                 padding: EdgeInsets.all(cardPadding),
                 child: Center(
-                  child: LoadingWidget(
-                    color: widget.themeService.primaryColor,
-                  ),
+                  child: LoadingWidget(color: widget.themeService.primaryColor),
                 ),
               ),
             );
           }
-          
-                var plan = school.currentPlan;
-                // debugPrint('Dashboard - Current planId from school.currentPlan: ${plan.planId}');
-                
-                return FutureBuilder<Plan?>(
-                  future: widget.firestoreService.getPlan(plan.planId),
-                  builder: (context, planDocSnapshot) {
-                    Plan? planDoc;
-                    if (planDocSnapshot.hasData && planDocSnapshot.data != null) {
-                      planDoc = planDocSnapshot.data!;
-                      plan = plan.copyWith(
+
+          var plan = school.currentPlan;
+          // debugPrint('Dashboard - Current planId from school.currentPlan: ${plan.planId}');
+
+          return FutureBuilder<Plan?>(
+            future: widget.firestoreService.getPlan(plan.planId),
+            builder: (context, planDocSnapshot) {
+              Plan? planDoc;
+              if (planDocSnapshot.hasData && planDocSnapshot.data != null) {
+                planDoc = planDocSnapshot.data!;
+                plan = plan.copyWith(
                   planName: planDoc.planName,
-                        duration: planDoc.duration,
+                  duration: planDoc.duration,
                   price: planDoc.price,
-                        studentSlots: planDoc.studentSlots ?? plan.studentSlots,
-                        teacherSlots: planDoc.teacherSlots ?? plan.teacherSlots,
-                  classSlots: planDoc.allowedClassIds.isNotEmpty 
-                      ? planDoc.allowedClassIds.length 
+                  studentSlots: planDoc.studentSlots ?? plan.studentSlots,
+                  teacherSlots: planDoc.teacherSlots ?? plan.teacherSlots,
+                  classSlots: planDoc.allowedClassIds.isNotEmpty
+                      ? planDoc.allowedClassIds.length
                       : plan.classSlots,
                 );
               }
-              
+
               // Calculate days remaining and progress
-                    final now = DateTime.now();
-                    final today = DateTime(now.year, now.month, now.day);
-                    final purchase = DateTime(plan.purchaseDate.year, plan.purchaseDate.month, plan.purchaseDate.day);
-                    final expiry = DateTime(plan.expiryDate.year, plan.expiryDate.month, plan.expiryDate.day);
-                    final daysRemaining = expiry.difference(today).inDays;
-                    
-                    // Use plan duration from plan document (in days)
-                    final totalDuration = planDoc?.duration ?? plan.duration;
-                    // Calculate days passed since purchase
-                    final daysPassed = today.difference(purchase).inDays;
-                    // Calculate progress (0.0 to 1.0), clamped to prevent negative or >1 values
-                    final progress = totalDuration > 0 
-                        ? (daysPassed / totalDuration).clamp(0.0, 1.0)
-                        : 0.0;
-              
+              final now = DateTime.now();
+              final today = DateTime(now.year, now.month, now.day);
+              final purchase = DateTime(
+                plan.purchaseDate.year,
+                plan.purchaseDate.month,
+                plan.purchaseDate.day,
+              );
+              final expiry = DateTime(
+                plan.expiryDate.year,
+                plan.expiryDate.month,
+                plan.expiryDate.day,
+              );
+              final daysRemaining = expiry.difference(today).inDays;
+
+              // Use plan duration from plan document (in days)
+              final totalDuration = planDoc?.duration ?? plan.duration;
+              // Calculate days passed since purchase
+              final daysPassed = today.difference(purchase).inDays;
+              // Calculate progress (0.0 to 1.0), clamped to prevent negative or >1 values
+              final progress = totalDuration > 0
+                  ? (daysPassed / totalDuration).clamp(0.0, 1.0)
+                  : 0.0;
+
               return Container(
                 width: double.infinity,
                 constraints: BoxConstraints(
@@ -638,52 +962,86 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: widget.themeService.primaryColor.withValues(alpha: 0.3),
+                    color: widget.themeService.primaryColor.withValues(
+                      alpha: 0.3,
+                    ),
                     width: 1,
                   ),
                 ),
-                padding: EdgeInsets.all(isMobile ? 16 : isTablet ? 20 : 22),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                padding: EdgeInsets.all(
+                  isMobile
+                      ? 16
+                      : isTablet
+                      ? 20
+                      : 22,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
-                          children: [
+                  children: [
                     // Plan Details Title
-                            Row(
-                              children: [
-                        Icon(
-                          Icons.bookmark,
-                          size: 20,
-                          color: Colors.black,
-                        ),
+                    Row(
+                      children: [
+                        Icon(Icons.bookmark, size: 20, color: Colors.black),
                         const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Plan Details',
+                            style: GoogleFonts.outfit(
+                              fontSize: isMobile
+                                  ? 18
+                                  : isTablet
+                                  ? 20
+                                  : 24,
+                              fontWeight: FontWeight.w600,
+                              color: widget.themeService.textColor,
+                              height: 1.2,
+                            ),
+                          ),
+                        ),
                         Text(
-                          'Plan Details',
+                          'School ID: ${widget.schoolId}',
                           style: GoogleFonts.outfit(
-                            fontSize: isMobile ? 18 : isTablet ? 20 : 24,
-                            fontWeight: FontWeight.w600,
-                            color: widget.themeService.textColor,
+                            fontSize: isMobile
+                                ? 12
+                                : isTablet
+                                ? 13
+                                : 14,
+                            fontWeight: FontWeight.w400,
+                            color: const Color.fromARGB(255, 72, 72, 72),
                             height: 1.2,
                           ),
                         ),
                       ],
                     ),
-                    SizedBox(height: isMobile ? 16 : isTablet ? 20 : 20),
+                    SizedBox(
+                      height: isMobile
+                          ? 16
+                          : isTablet
+                          ? 20
+                          : 20,
+                    ),
                     // Days Remaining with Progress Bar
                     Row(
                       children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
+                            children: [
+                              Text(
                                 'Days Remaining',
                                 style: GoogleFonts.outfit(
-                                  fontSize: isMobile ? 14 : isTablet ? 15 : 16,
+                                  fontSize: isMobile
+                                      ? 14
+                                      : isTablet
+                                      ? 15
+                                      : 16,
                                   fontWeight: FontWeight.w400,
-                                  color: widget.themeService.textColor.withValues(alpha: 0.6),
+                                  color: widget.themeService.textColor
+                                      .withValues(alpha: 0.6),
                                   height: 1.2,
                                 ),
                               ),
@@ -695,28 +1053,38 @@ class _DashboardPageState extends State<DashboardPage> {
                                   minHeight: 8,
                                   backgroundColor: Colors.grey.shade200,
                                   valueColor: AlwaysStoppedAnimation<Color>(
-                                    daysRemaining < 0 
-                                        ? Colors.red 
+                                    daysRemaining < 0
+                                        ? Colors.red
                                         : widget.themeService.primaryColor,
                                   ),
                                 ),
                               ),
-                                    ],
-                                  ),
-                                ),
+                            ],
+                          ),
+                        ),
                         SizedBox(width: 16),
                         Text(
                           '$daysRemaining Days',
                           style: GoogleFonts.outfit(
-                            fontSize: isMobile ? 18 : isTablet ? 19 : 20,
+                            fontSize: isMobile
+                                ? 18
+                                : isTablet
+                                ? 19
+                                : 20,
                             fontWeight: FontWeight.w600,
                             color: widget.themeService.textColor,
                             height: 1.0,
-                                  ),
-                                ),
-                              ],
-                            ),
-                    SizedBox(height: isMobile ? 16 : isTablet ? 20 : 20),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(
+                      height: isMobile
+                          ? 16
+                          : isTablet
+                          ? 20
+                          : 20,
+                    ),
                     // Plan Dates - Side by side in boxes
                     Row(
                       mainAxisAlignment: MainAxisAlignment.start,
@@ -725,14 +1093,20 @@ class _DashboardPageState extends State<DashboardPage> {
                         Expanded(
                           child: Container(
                             constraints: BoxConstraints(
-                              minHeight: isMobile ? 60 : isTablet ? 68 : 73,
+                              minHeight: isMobile
+                                  ? 60
+                                  : isTablet
+                                  ? 68
+                                  : 73,
                             ),
                             padding: const EdgeInsets.all(15),
                             decoration: BoxDecoration(
-                              color: widget.themeService.primaryColor.withValues(alpha: 0.05),
+                              color: widget.themeService.primaryColor
+                                  .withValues(alpha: 0.05),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
-                                color: widget.themeService.primaryColor.withValues(alpha: 0.2),
+                                color: widget.themeService.primaryColor
+                                    .withValues(alpha: 0.2),
                                 width: 1,
                               ),
                             ),
@@ -744,9 +1118,14 @@ class _DashboardPageState extends State<DashboardPage> {
                                 Text(
                                   'Plan Started on',
                                   style: GoogleFonts.outfit(
-                                    fontSize: isMobile ? 12 : isTablet ? 13 : 14,
+                                    fontSize: isMobile
+                                        ? 12
+                                        : isTablet
+                                        ? 13
+                                        : 14,
                                     fontWeight: FontWeight.w400,
-                                    color: widget.themeService.textColor.withValues(alpha: 0.6),
+                                    color: widget.themeService.textColor
+                                        .withValues(alpha: 0.6),
                                     height: 1.2,
                                   ),
                                 ),
@@ -754,7 +1133,11 @@ class _DashboardPageState extends State<DashboardPage> {
                                 Text(
                                   _formatDate(plan.purchaseDate),
                                   style: GoogleFonts.outfit(
-                                    fontSize: isMobile ? 16 : isTablet ? 17 : 18,
+                                    fontSize: isMobile
+                                        ? 16
+                                        : isTablet
+                                        ? 17
+                                        : 18,
                                     fontWeight: FontWeight.w600,
                                     color: widget.themeService.textColor,
                                     height: 1.0,
@@ -764,19 +1147,31 @@ class _DashboardPageState extends State<DashboardPage> {
                             ),
                           ),
                         ),
-                        SizedBox(width: isMobile ? 12 : isTablet ? 14 : 16),
+                        SizedBox(
+                          width: isMobile
+                              ? 12
+                              : isTablet
+                              ? 14
+                              : 16,
+                        ),
                         // Valid Until Box
                         Expanded(
                           child: Container(
                             constraints: BoxConstraints(
-                              minHeight: isMobile ? 60 : isTablet ? 68 : 73,
+                              minHeight: isMobile
+                                  ? 60
+                                  : isTablet
+                                  ? 68
+                                  : 73,
                             ),
                             padding: const EdgeInsets.all(15),
                             decoration: BoxDecoration(
-                              color: widget.themeService.primaryColor.withValues(alpha: 0.05),
+                              color: widget.themeService.primaryColor
+                                  .withValues(alpha: 0.05),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
-                                color: widget.themeService.primaryColor.withValues(alpha: 0.2),
+                                color: widget.themeService.primaryColor
+                                    .withValues(alpha: 0.2),
                                 width: 1,
                               ),
                             ),
@@ -788,9 +1183,14 @@ class _DashboardPageState extends State<DashboardPage> {
                                 Text(
                                   'Valid Until',
                                   style: GoogleFonts.outfit(
-                                    fontSize: isMobile ? 12 : isTablet ? 13 : 14,
+                                    fontSize: isMobile
+                                        ? 12
+                                        : isTablet
+                                        ? 13
+                                        : 14,
                                     fontWeight: FontWeight.w400,
-                                    color: widget.themeService.textColor.withValues(alpha: 0.6),
+                                    color: widget.themeService.textColor
+                                        .withValues(alpha: 0.6),
                                     height: 1.2,
                                   ),
                                 ),
@@ -798,7 +1198,11 @@ class _DashboardPageState extends State<DashboardPage> {
                                 Text(
                                   _formatDate(plan.expiryDate),
                                   style: GoogleFonts.outfit(
-                                    fontSize: isMobile ? 16 : isTablet ? 17 : 18,
+                                    fontSize: isMobile
+                                        ? 16
+                                        : isTablet
+                                        ? 17
+                                        : 18,
                                     fontWeight: FontWeight.w600,
                                     color: widget.themeService.textColor,
                                     height: 1.0,
@@ -813,12 +1217,12 @@ class _DashboardPageState extends State<DashboardPage> {
                   ],
                 ),
               );
-                                },
+            },
           );
         },
-                            ),
-                          );
-                        }
+      ),
+    );
+  }
 
   Widget _buildAdminProfileCard({
     required bool isMobile,
@@ -829,26 +1233,26 @@ class _DashboardPageState extends State<DashboardPage> {
       stream: widget.firestoreService.getPrincipals(widget.schoolId),
       builder: (context, snapshot) {
         if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                          return Card(
-                            elevation: 2,
+          return Card(
+            elevation: 2,
             shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Container(
               padding: EdgeInsets.all(cardPadding),
               child: Center(
                 child: Text(
-                                    'No principal information available',
+                  'No principal information available',
                   style: GoogleFonts.outfit(
                     fontSize: 14,
                     fontWeight: FontWeight.w400,
                     color: Colors.grey.shade600,
                   ),
-                                ),
-                              ),
-                            ),
-                          );
-                        }
+                ),
+              ),
+            ),
+          );
+        }
 
         final principal = snapshot.data!.first;
         return Container(
@@ -859,30 +1263,36 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           decoration: BoxDecoration(
             color: Colors.white,
-                                  borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: widget.themeService.primaryColor.withValues(alpha: 0.3),
               width: 1,
-                                ),
+            ),
           ),
-          padding: EdgeInsets.all(isMobile ? 16 : isTablet ? 20 : 22),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+          padding: EdgeInsets.all(
+            isMobile
+                ? 16
+                : isTablet
+                ? 20
+                : 22,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
-                                  children: [
+            children: [
               // Admin Profile Title
-                                    Row(
-                                      children: [
-                  Icon(
-                    Icons.shield,
-                    size: 20,
-                    color: Colors.black,
-                  ),
+              Row(
+                children: [
+                  Icon(Icons.shield, size: 20, color: Colors.black),
                   const SizedBox(width: 8),
                   Text(
                     'Admin Profile',
                     style: GoogleFonts.outfit(
-                      fontSize: isMobile ? 18 : isTablet ? 20 : 24,
+                      fontSize: isMobile
+                          ? 18
+                          : isTablet
+                          ? 20
+                          : 24,
                       fontWeight: FontWeight.w600,
                       color: widget.themeService.textColor,
                       height: 1.2,
@@ -890,14 +1300,24 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
                 ],
               ),
-              SizedBox(height: isMobile ? 16 : isTablet ? 20 : 20),
+              SizedBox(
+                height: isMobile
+                    ? 16
+                    : isTablet
+                    ? 20
+                    : 20,
+              ),
               // Profile Picture, Name/Title, and Contact Info Row
               Row(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   // Profile Picture
                   CircleAvatar(
-                    radius: isMobile ? 30 : isTablet ? 35 : 40,
+                    radius: isMobile
+                        ? 30
+                        : isTablet
+                        ? 35
+                        : 40,
                     backgroundColor: widget.themeService.primaryColor,
                     child: Text(
                       principal.name.isNotEmpty
@@ -905,12 +1325,22 @@ class _DashboardPageState extends State<DashboardPage> {
                           : 'A',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: isMobile ? 24 : isTablet ? 28 : 32,
+                        fontSize: isMobile
+                            ? 24
+                            : isTablet
+                            ? 28
+                            : 32,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-                  SizedBox(width: isMobile ? 12 : isTablet ? 16 : 20),
+                  SizedBox(
+                    width: isMobile
+                        ? 12
+                        : isTablet
+                        ? 16
+                        : 20,
+                  ),
                   // Name and Title
                   Expanded(
                     flex: 2,
@@ -918,10 +1348,14 @@ class _DashboardPageState extends State<DashboardPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                                                Text(
+                        Text(
                           principal.name,
                           style: GoogleFonts.outfit(
-                            fontSize: isMobile ? 18 : isTablet ? 19 : 20,
+                            fontSize: isMobile
+                                ? 18
+                                : isTablet
+                                ? 19
+                                : 20,
                             fontWeight: FontWeight.w600,
                             color: widget.themeService.textColor,
                             height: 1.2,
@@ -931,16 +1365,28 @@ class _DashboardPageState extends State<DashboardPage> {
                         Text(
                           'Principal & Administrator',
                           style: GoogleFonts.outfit(
-                            fontSize: isMobile ? 14 : isTablet ? 15 : 16,
+                            fontSize: isMobile
+                                ? 14
+                                : isTablet
+                                ? 15
+                                : 16,
                             fontWeight: FontWeight.w400,
-                            color: widget.themeService.textColor.withValues(alpha: 0.6),
+                            color: widget.themeService.textColor.withValues(
+                              alpha: 0.6,
+                            ),
                             height: 1.2,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(width: isMobile ? 12 : isTablet ? 16 : 24),
+                  SizedBox(
+                    width: isMobile
+                        ? 12
+                        : isTablet
+                        ? 16
+                        : 24,
+                  ),
                   // Contact Information - Right Side
                   Expanded(
                     flex: 2,
@@ -949,13 +1395,20 @@ class _DashboardPageState extends State<DashboardPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         // Phone
-                        if (principal.phone != null && principal.phone!.isNotEmpty) ...[
+                        if (principal.phone != null &&
+                            principal.phone!.isNotEmpty) ...[
                           Text(
                             'Phone',
                             style: GoogleFonts.outfit(
-                              fontSize: isMobile ? 12 : isTablet ? 13 : 14,
+                              fontSize: isMobile
+                                  ? 12
+                                  : isTablet
+                                  ? 13
+                                  : 14,
                               fontWeight: FontWeight.w400,
-                              color: widget.themeService.textColor.withValues(alpha: 0.6),
+                              color: widget.themeService.textColor.withValues(
+                                alpha: 0.6,
+                              ),
                               height: 1.2,
                             ),
                           ),
@@ -963,22 +1416,39 @@ class _DashboardPageState extends State<DashboardPage> {
                           Text(
                             principal.phone!,
                             style: GoogleFonts.outfit(
-                              fontSize: isMobile ? 14 : isTablet ? 15 : 16,
+                              fontSize: isMobile
+                                  ? 14
+                                  : isTablet
+                                  ? 15
+                                  : 16,
                               fontWeight: FontWeight.w400,
                               color: widget.themeService.textColor,
                               height: 1.0,
                             ),
                           ),
-                          SizedBox(height: isMobile ? 12 : isTablet ? 14 : 16),
+                          SizedBox(
+                            height: isMobile
+                                ? 12
+                                : isTablet
+                                ? 14
+                                : 16,
+                          ),
                         ],
                         // Email
-                        if (principal.email != null && principal.email!.isNotEmpty) ...[
+                        if (principal.email != null &&
+                            principal.email!.isNotEmpty) ...[
                           Text(
                             'Email',
                             style: GoogleFonts.outfit(
-                              fontSize: isMobile ? 12 : isTablet ? 13 : 14,
+                              fontSize: isMobile
+                                  ? 12
+                                  : isTablet
+                                  ? 13
+                                  : 14,
                               fontWeight: FontWeight.w400,
-                              color: widget.themeService.textColor.withValues(alpha: 0.6),
+                              color: widget.themeService.textColor.withValues(
+                                alpha: 0.6,
+                              ),
                               height: 1.2,
                             ),
                           ),
@@ -986,7 +1456,11 @@ class _DashboardPageState extends State<DashboardPage> {
                           Text(
                             principal.email!,
                             style: GoogleFonts.outfit(
-                              fontSize: isMobile ? 14 : isTablet ? 15 : 16,
+                              fontSize: isMobile
+                                  ? 14
+                                  : isTablet
+                                  ? 15
+                                  : 16,
                               fontWeight: FontWeight.w400,
                               color: widget.themeService.textColor,
                               height: 1.0,
@@ -1025,7 +1499,13 @@ class _DashboardPageState extends State<DashboardPage> {
           width: 1,
         ),
       ),
-      padding: EdgeInsets.all(isMobile ? 16 : isTablet ? 20 : 24),
+      padding: EdgeInsets.all(
+        isMobile
+            ? 16
+            : isTablet
+            ? 20
+            : 24,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -1033,16 +1513,16 @@ class _DashboardPageState extends State<DashboardPage> {
           // Quick Actions Title
           Row(
             children: [
-              Icon(
-                Icons.search,
-                size: 20,
-                color: Colors.black,
-              ),
+              Icon(Icons.search, size: 20, color: Colors.black),
               const SizedBox(width: 8),
               Text(
                 'Quick Actions',
                 style: GoogleFonts.outfit(
-                  fontSize: isMobile ? 18 : isTablet ? 20 : 24,
+                  fontSize: isMobile
+                      ? 18
+                      : isTablet
+                      ? 20
+                      : 24,
                   fontWeight: FontWeight.w600,
                   color: widget.themeService.textColor,
                   height: 1.2,
@@ -1050,7 +1530,13 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ],
           ),
-          SizedBox(height: isMobile ? 16 : isTablet ? 20 : 24),
+          SizedBox(
+            height: isMobile
+                ? 16
+                : isTablet
+                ? 20
+                : 24,
+          ),
           // Action Buttons - Horizontal Layout
           Row(
             mainAxisAlignment: MainAxisAlignment.start,
@@ -1071,7 +1557,13 @@ class _DashboardPageState extends State<DashboardPage> {
                 isMobile: isMobile,
                 isTablet: isTablet,
               ),
-              SizedBox(width: isMobile ? 12 : isTablet ? 16 : 20),
+              SizedBox(
+                width: isMobile
+                    ? 12
+                    : isTablet
+                    ? 16
+                    : 20,
+              ),
               // Add Students Button
               _QuickActionButton(
                 icon: Icons.group_add,
@@ -1088,9 +1580,15 @@ class _DashboardPageState extends State<DashboardPage> {
                 isMobile: isMobile,
                 isTablet: isTablet,
               ),
-              SizedBox(width: isMobile ? 12 : isTablet ? 16 : 20),
+              SizedBox(
+                width: isMobile
+                    ? 12
+                    : isTablet
+                    ? 16
+                    : 20,
+              ),
+
               // View Principal Button
-             
             ],
           ),
         ],
@@ -1118,10 +1616,22 @@ class _QuickActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final buttonSize = isMobile ? 100.0 : isTablet ? 120.0 : 140.0;
-    final iconSize = isMobile ? 32.0 : isTablet ? 36.0 : 40.0;
-    final fontSize = isMobile ? 12.0 : isTablet ? 13.0 : 14.0;
-    
+    final buttonSize = isMobile
+        ? 100.0
+        : isTablet
+        ? 120.0
+        : 140.0;
+    final iconSize = isMobile
+        ? 32.0
+        : isTablet
+        ? 36.0
+        : 40.0;
+    final fontSize = isMobile
+        ? 12.0
+        : isTablet
+        ? 13.0
+        : 14.0;
+
     return GestureDetector(
       onTap: onPressed,
       child: Container(
@@ -1130,20 +1640,19 @@ class _QuickActionButton extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: color,
-            width: 1,
-          ),
+          border: Border.all(color: color, width: 1),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              size: iconSize,
-              color: color,
+            Icon(icon, size: iconSize, color: color),
+            SizedBox(
+              height: isMobile
+                  ? 8
+                  : isTablet
+                  ? 10
+                  : 12,
             ),
-            SizedBox(height: isMobile ? 8 : isTablet ? 10 : 12),
             Text(
               label,
               style: GoogleFonts.outfit(
@@ -1160,8 +1669,6 @@ class _QuickActionButton extends StatelessWidget {
     );
   }
 }
-
-
 
 class _OverviewStatCardFigma extends StatelessWidget {
   final String title;
@@ -1180,7 +1687,9 @@ class _OverviewStatCardFigma extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cardWidth = isMobile ? 150.0 : double.infinity; // Use available width for desktop
+    final cardWidth = isMobile
+        ? 150.0
+        : double.infinity; // Use available width for desktop
     final cardHeight = isMobile ? 100.0 : 126.0;
     final iconSize = isMobile ? 40.0 : 56.0;
     final iconInnerSize = isMobile ? 20.0 : 24.0;
@@ -1188,15 +1697,13 @@ class _OverviewStatCardFigma extends StatelessWidget {
     final valueFontSize = isMobile ? 28.0 : 39.0;
     final horizontalPadding = isMobile ? 16.0 : 28.0;
     final verticalPadding = isMobile ? 14.0 : 18.0;
-    
+
     return Container(
       width: cardWidth,
       height: cardHeight,
       decoration: ShapeDecoration(
-        color:primaryColor.withValues(alpha: 0.1),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        color: primaryColor.withValues(alpha: 0.1),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       padding: EdgeInsets.only(
         left: horizontalPadding,
@@ -1206,7 +1713,7 @@ class _OverviewStatCardFigma extends StatelessWidget {
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
+        children: [
           // Blue circular background with white icon
           Container(
             width: iconSize,
@@ -1216,21 +1723,17 @@ class _OverviewStatCardFigma extends StatelessWidget {
               shape: const CircleBorder(),
             ),
             child: Center(
-              child: Icon(
-                icon,
-                size: iconInnerSize,
-                color: Colors.white,
-                            ),
-                          ),
-                        ),
+              child: Icon(icon, size: iconInnerSize, color: Colors.white),
+            ),
+          ),
           SizedBox(width: isMobile ? 12 : 16),
           // Title and Value
-                    Expanded(
-                            child: Column(
+          Expanded(
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
+              children: [
                 Flexible(
                   child: Text(
                     title,
@@ -1253,43 +1756,46 @@ class _OverviewStatCardFigma extends StatelessWidget {
                     fontSize: valueFontSize,
                     fontWeight: FontWeight.w500,
                     height: 1.0,
-                      ),
-                    ),
-                  ],
+                  ),
+                ),
+              ],
             ),
-            ),
-          ],
+          ),
+        ],
       ),
     );
   }
 }
-
-
-
-
-
-
-
 
 class _DashboardAppBar extends StatelessWidget {
   final String schoolId;
   final FirestoreService firestoreService;
   final ThemeService themeService;
   final bool isMobile;
+  final TextEditingController? searchController;
+  final FocusNode? searchFocusNode;
+  final LayerLink? searchLayerLink;
 
   const _DashboardAppBar({
     required this.schoolId,
     required this.firestoreService,
     required this.themeService,
     this.isMobile = false,
+    this.searchController,
+    this.searchFocusNode,
+    this.searchLayerLink,
   });
 
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
     final isTablet = screenWidth >= 600 && screenWidth < 1024;
-    final searchBarHeight = isMobile ? 72.0 : isTablet ? 80.0 : 88.0;
-    
+    final searchBarHeight = isMobile
+        ? 72.0
+        : isTablet
+        ? 80.0
+        : 88.0;
+
     return Container(
       height: isMobile ? kToolbarHeight : 104,
       padding: EdgeInsets.symmetric(
@@ -1318,104 +1824,129 @@ class _DashboardAppBar extends StatelessWidget {
               },
             ),
           // Logo (desktop) - show before search bar
-          if (!isMobile) ...[
-            if (themeService.logoPath != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: WebSafeImage(
-                  imagePath: themeService.logoPath,
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                  placeholder: Icon(
-                    Icons.school,
-                    size: 40,
-                    color: themeService.primaryColor,
-                  ),
-                ),
-              )
-            else
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: themeService.primaryColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  Icons.school,
-                  size: 24,
-                  color: themeService.primaryColor,
-                ),
-              ),
-            const SizedBox(width: 12),
-          ],
+          // if (!isMobile) ...[
+          // if (themeService.logoPath != null)
+          //   ClipRRect(
+          //     borderRadius: BorderRadius.circular(8),
+          //     child: WebSafeImage(
+          //       imagePath: themeService.logoPath,
+          //       width: 100,
+          //       height: 100,
+          //       fit: BoxFit.contain,
+          //       placeholder: Icon(
+          //         Icons.school,
+          //         size: 40,
+          //         color: themeService.primaryColor,
+          //       ),
+          //     ),
+          //   )
+          // else
+          //   Container(
+          //     width: 40,
+          //     height: 40,
+          //     decoration: BoxDecoration(
+          //       color: themeService.primaryColor.withValues(alpha: 0.1),
+          //       borderRadius: BorderRadius.circular(8),
+          //     ),
+          //     child: Icon(
+          //       Icons.school,
+          //       size: 24,
+          //       color: themeService.primaryColor,
+          //     ),
+          //   ),
+          // const SizedBox(width: 12),
+          // ],
+
           // Left - Search Bar
           Flexible(
             flex: 2,
-            child: Container(
-              constraints: BoxConstraints(
-                maxWidth: 478,
-              ),
-              height: searchBarHeight,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(8),
-              ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // Search Icon
-                Padding(
-                  padding: const EdgeInsets.only(left: 12),
-                  child: Icon(
-                    Icons.search,
-                    color: themeService.primaryColor,
-                    size: isMobile ? 24 : isTablet ? 28 : 30,
-                  ),
+            child: CompositedTransformTarget(
+              link: searchLayerLink ?? LayerLink(),
+              child: Container(
+                constraints: BoxConstraints(maxWidth: 478),
+                height: searchBarHeight,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                const SizedBox(width: 12),
-                // Vertical Separator Line
-                Container(
-                  width: 1,
-                  height: isMobile ? 40 : isTablet ? 44 : 48,
-                  color: Colors.grey.shade300,
-                ),
-                const SizedBox(width: 12),
-                // Text Field
-                
-                Expanded(
-                  child:
-                  
-                   TextField(
-                    textAlignVertical: TextAlignVertical.center,
-                    decoration: InputDecoration(
-                      hintText: 'what are you looking for ?',
-                      hintStyle: GoogleFonts.outfit(
-                        color: Colors.grey.shade500,
-                        fontSize: isMobile ? 16 : isTablet ? 18 : 19,
-                        fontWeight: FontWeight.w300,
-                      ),
-                      border: InputBorder.none,
-                      isDense: false,
-                      contentPadding: EdgeInsets.symmetric(
-                        vertical: searchBarHeight / 2 - (isMobile ? 8 : isTablet ? 9 : 9.5),
-                        horizontal: 0,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    // Search Icon
+                    Padding(
+                      padding: const EdgeInsets.only(left: 12),
+                      child: Icon(
+                        Icons.search,
+                        color: themeService.primaryColor,
+                        size: isMobile
+                            ? 24
+                            : isTablet
+                            ? 28
+                            : 30,
                       ),
                     ),
-                    style: TextStyle(
-                      fontSize: isMobile ? 16 : isTablet ? 18 : 19,
-                      color: Colors.grey.shade800,
-                      height: 1.0,
+                    const SizedBox(width: 12),
+                    // Vertical Separator Line
+                    Container(
+                      width: 1,
+                      height: isMobile
+                          ? 40
+                          : isTablet
+                          ? 44
+                          : 48,
+                      color: Colors.grey.shade300,
                     ),
-                  ),
+                    const SizedBox(width: 12),
+
+                    // Text Field
+                    Expanded(
+                      child: TextField(
+                        controller: searchController,
+                        focusNode: searchFocusNode,
+                        textAlignVertical: TextAlignVertical.center,
+                        decoration: InputDecoration(
+                          hintText: 'Search students, teachers...',
+                          hintStyle: GoogleFonts.outfit(
+                            color: Colors.grey.shade500,
+                            fontSize: isMobile
+                                ? 16
+                                : isTablet
+                                ? 18
+                                : 19,
+                            fontWeight: FontWeight.w300,
+                          ),
+                          border: InputBorder.none,
+                          isDense: false,
+                          contentPadding: EdgeInsets.symmetric(
+                            vertical:
+                                searchBarHeight / 2 -
+                                (isMobile
+                                    ? 8
+                                    : isTablet
+                                    ? 9
+                                    : 9.5),
+                            horizontal: 0,
+                          ),
+                        ),
+                        style: TextStyle(
+                          fontSize: isMobile
+                              ? 16
+                              : isTablet
+                              ? 18
+                              : 19,
+                          color: Colors.grey.shade800,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
             ),
           ),
           // Spacer to push principal info to the right
+          const Spacer(),
           const Spacer(),
           // Right side - Principal Name and Icon
           const SizedBox(width: 16),
@@ -1472,5 +2003,3 @@ class _DashboardAppBar extends StatelessWidget {
     );
   }
 }
-
-

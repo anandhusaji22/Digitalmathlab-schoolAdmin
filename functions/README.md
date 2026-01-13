@@ -1,66 +1,39 @@
-# Firebase Functions for PDF Editing
+# Firebase Functions for Digital MathLab
 
-This Firebase Function replaces the Node.js server functionality for PDF editing with watermark and logo.
+This directory contains Firebase Cloud Functions that automatically send welcome emails when new schools are created.
+
+## Environment Variables
+
+Create a `.env` file in this directory (for local development) or set them in Firebase Functions config (for production):
+
+```env
+SENDER_EMAIL=info@mathlabinstitute.com
+SENDER_PASSWORD=fpF81UuU1n53
+SMTP_SERVER=smtp.zoho.in
+SMTP_PORT=587
+LOGIN_URL=https://digitalmathlab-v2.firebaseapp.com
+```
 
 ## Setup
 
 1. Install dependencies:
 ```bash
-cd functions
 npm install
 ```
 
-2. Deploy the function:
+2. Set environment variables (for production):
+```bash
+firebase functions:config:set email.sender_email="info@mathlabinstitute.com"
+firebase functions:config:set email.sender_password="fpF81UuU1n53"
+firebase functions:config:set email.smtp_server="smtp.zoho.in"
+firebase functions:config:set email.smtp_port="587"
+firebase functions:config:set app.login_url="https://digitalmathlab-v2.firebaseapp.com"
+```
+
+3. Deploy:
 ```bash
 firebase deploy --only functions
 ```
 
-## Usage from Flutter
+See `../FIREBASE_FUNCTIONS_SETUP.md` for detailed setup instructions.
 
-Call the function from your Flutter app using the Firebase Functions SDK:
-
-```dart
-import 'package:cloud_functions/cloud_functions.dart';
-
-final callable = FirebaseFunctions.instance.httpsCallable('editPDF');
-
-final result = await callable.call({
-  'pdfUrl': pdfUrl,  // or 'pdfStoragePath': storagePath
-  'watermarkLogoBase64': logoBase64,  // Base64 encoded logo image
-  'name': schoolName,  // School name for header/footer
-  'watermarkOpacity': 0.3,
-  'watermarkPosition': 'center',
-  'schoolId': schoolId,
-  'schoolName': schoolName,
-  'classId': classId,
-  'className': className,
-  'title': title,
-  'description': description,
-  'originalPdfId': originalPdfId,
-});
-
-final newPdfUrl = result.data['url'];
-final newPdfId = result.data['pdfId'];
-```
-
-## Function Parameters
-
-- `pdfUrl` (optional): Firebase Storage URL of the original PDF
-- `pdfStoragePath` (optional): Firebase Storage path (alternative to pdfUrl)
-- `watermarkLogoBase64`: Base64 encoded logo image for watermark (PNG or JPEG)
-- `name`: School name to display in header and footer
-- `watermarkOpacity`: Opacity for watermark (0.0 to 1.0, default: 0.3)
-- `watermarkPosition`: Position of watermark ('center', 'top-left', 'top-right', 'bottom-left', 'bottom-right')
-- `logoBase64`: Additional logo to add to pages (optional)
-- `logoPosition`: Position of additional logo
-- `watermarkText`: Text watermark (optional)
-- `schoolId`, `schoolName`, `classId`, `className`: Metadata for Firestore
-- `title`, `description`: PDF metadata
-- `originalPdfId`: ID of the original PDF document
-
-## Benefits
-
-- **No CORS issues**: Server-side processing avoids client-side CORS problems
-- **Scalable**: Firebase Functions automatically scale
-- **Secure**: Authentication handled by Firebase
-- **Integrated**: Works seamlessly with Firebase Storage and Firestore

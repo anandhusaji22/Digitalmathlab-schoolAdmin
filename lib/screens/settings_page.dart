@@ -12,7 +12,6 @@ import '../widgets/web_safe_image.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
 import '../router/app_router.dart';
-import '../config/server_config.dart';
 import '../widgets/loading_widget.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -98,19 +97,24 @@ class _SettingsPageState extends State<SettingsPage> {
               );
             }
 
-            // Also upload to Node.js server for PDF processing
+            // Upload PDF logo for PDF generation
             try {
-              await _uploadLogoToNodeServer(imageBytes, contentType);
+              await widget.firestoreService.uploadPdfLogo(
+                widget.schoolId,
+                imageBytes: imageBytes,
+                mimeType: contentType,
+              );
+              debugPrint('✅ PDF logo uploaded successfully');
 
               // After logo upload, regenerate all PDFs for this school
               if (widget.schoolId.isNotEmpty) {
-                await _regenerateAllPdfs();
+                await _regenerateAllPdfsWithFirebaseFunctions(imageBytes);
               }
             } catch (e) {
               debugPrint(
-                'Warning: Failed to upload logo to Node.js server: $e',
+                'Warning: Failed to upload PDF logo or regenerate PDFs: $e',
               );
-              // Don't fail the whole operation if Node.js server is unavailable
+              // Don't fail the whole operation if PDF regeneration fails
             }
           } else {
             // For non-authenticated users, use local path temporarily
@@ -165,43 +169,11 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  // Upload logo to Node.js server for PDF processing
-  Future<void> _uploadLogoToNodeServer(
-    Uint8List imageBytes,
-    String contentType,
+
+  // Regenerate all PDFs using Firebase Functions with new logo/name
+  Future<void> _regenerateAllPdfsWithFirebaseFunctions(
+    Uint8List? logoBytes,
   ) async {
-    if (widget.schoolId.isEmpty) return;
-
-    try {
-      final logoBase64 = base64Encode(imageBytes);
-      final url = ServerConfig.uploadLogoEndpoint(widget.schoolId);
-
-      final response = await http
-          .post(
-            Uri.parse(url),
-            headers: {'Content-Type': 'application/json'},
-            body: json.encode({
-              'logoBase64': logoBase64,
-              'contentType': contentType,
-            }),
-          )
-          .timeout(const Duration(seconds: 30));
-
-      if (response.statusCode == 200) {
-        debugPrint('✅ Logo uploaded to Node.js server successfully');
-      } else {
-        debugPrint(
-          '⚠️ Node.js server returned status ${response.statusCode}: ${response.body}',
-        );
-      }
-    } catch (e) {
-      debugPrint('❌ Error uploading logo to Node.js server: $e');
-      rethrow;
-    }
-  }
-
-  // Regenerate all PDFs for the school with new logo
-  Future<void> _regenerateAllPdfs() async {
     if (widget.schoolId.isEmpty) return;
 
     try {
@@ -213,6 +185,11 @@ class _SettingsPageState extends State<SettingsPage> {
         final docSchoolId = data['schoolId']?.toString();
         final generatedPdfPath = data['generatedPdfPath']?.toString() ?? '';
         final storagePath = data['storagePath']?.toString() ?? '';
+        final mathlabPdf = data['mathlabPdf'] as Map<String, dynamic>?;
+        final mathlabPath = mathlabPdf?['storagePath']?.toString() ?? '';
+        final schoolPdfPaths = data['schoolPdfPaths'] as Map<String, dynamic>?;
+        final schoolPdfPath = schoolPdfPaths?[widget.schoolId] as Map<String, dynamic>?;
+        final schoolPath = schoolPdfPath?['storagePath']?.toString() ?? '';
 
         bool belongsToSchool = false;
 
@@ -223,7 +200,9 @@ class _SettingsPageState extends State<SettingsPage> {
         }
         // Secondary check: path contains school ID
         else if (generatedPdfPath.contains('/${widget.schoolId}/') ||
-            storagePath.contains('/${widget.schoolId}/')) {
+            storagePath.contains('/${widget.schoolId}/') ||
+            mathlabPath.contains('/${widget.schoolId}/') ||
+            schoolPath.contains('/${widget.schoolId}/')) {
           belongsToSchool = true;
           debugPrint('✅ PDF ${doc.id}: Matched by path');
         }
@@ -247,7 +226,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }).toList();
 
       debugPrint(
-        '🔍 Found ${pdfs.length} PDFs to regenerate for school ${widget.schoolId} (out of ${pdfsSnapshot.docs.length} total PDFs)',
+        '🔍 Found ${pdfs.length} PDFs to regenerate for school ${widget.schoolId}',
       );
 
       if (pdfs.isEmpty) {
@@ -261,12 +240,20 @@ class _SettingsPageState extends State<SettingsPage> {
         '🔄 Regenerating ${pdfs.length} PDFs for school ${widget.schoolId}...',
       );
 
-      // Regenerate each PDF with forceRegenerate: true
+      // Convert logo to base64 if provided
+      String? logoBase64;
+      if (logoBytes != null) {
+        logoBase64 = base64Encode(logoBytes);
+      }
+
+      // Get school name
+      final schoolName = widget.themeService.schoolName;
+
+      // Regenerate each PDF
       int successCount = 0;
       int failCount = 0;
 
       for (int i = 0; i < pdfs.length; i++) {
-        // Check if widget is still mounted before each iteration
         if (!mounted) {
           debugPrint('⚠️ Widget disposed during PDF regeneration, stopping...');
           break;
@@ -275,39 +262,26 @@ class _SettingsPageState extends State<SettingsPage> {
         final pdfDoc = pdfs[i];
         final pdfId = pdfDoc.id;
         try {
-          final url = ServerConfig.generatePdfEndpoint(widget.schoolId, pdfId);
+          await widget.firestoreService.regeneratePdf(
+            schoolId: widget.schoolId,
+            pdfId: pdfId,
+            schoolName: schoolName,
+            logoBase64: logoBase64,
+            pdfLogoBase64: logoBase64,
+          );
 
-          final response = await http
-              .post(
-                Uri.parse(url),
-                headers: {'Content-Type': 'application/json'},
-                body: json.encode({'forceRegenerate': true}),
-              )
-              .timeout(const Duration(seconds: 60));
-
-          // Check mounted after async operation
           if (!mounted) {
             debugPrint('⚠️ Widget disposed after regenerating PDF $pdfId');
             break;
           }
 
-          if (response.statusCode == 200) {
-            successCount++;
-            debugPrint(
-              '✅ PDF $pdfId regenerated successfully (${i + 1}/${pdfs.length})',
-            );
-          } else {
-            failCount++;
-            debugPrint(
-              '⚠️ Failed to regenerate PDF $pdfId: ${response.statusCode} - ${response.body}',
-            );
-          }
+          successCount++;
+          debugPrint(
+            '✅ PDF $pdfId regenerated successfully (${i + 1}/${pdfs.length})',
+          );
         } catch (e) {
-          // Silently handle errors to prevent widget disposal issues
           failCount++;
           debugPrint('❌ Error regenerating PDF $pdfId: $e');
-          // Continue with next PDF even if one fails
-          // Don't check mounted here as it might cause issues during error handling
         }
       }
 
@@ -327,19 +301,6 @@ class _SettingsPageState extends State<SettingsPage> {
       debugPrint(
         '✅ PDF regeneration complete: $successCount succeeded, $failCount failed',
       );
-
-      // Only show completion message if widget is still mounted
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'PDF regeneration complete: $successCount succeeded, $failCount failed',
-            ),
-            backgroundColor: failCount == 0 ? Colors.green : Colors.orange,
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      }
     } catch (e) {
       debugPrint('❌ Error regenerating PDFs: $e');
       if (mounted) {
@@ -399,7 +360,25 @@ class _SettingsPageState extends State<SettingsPage> {
         // Regenerate all PDFs with new school name
         if (widget.schoolId.isNotEmpty) {
           try {
-            await _regenerateAllPdfs();
+            // Get current logo if available
+            Uint8List? logoBytes;
+            try {
+              final logoPath = widget.themeService.logoPath;
+              if (logoPath != null && logoPath.isNotEmpty) {
+                // Try to download logo bytes
+                try {
+                  final response = await http.get(Uri.parse(logoPath));
+                  if (response.statusCode == 200) {
+                    logoBytes = response.bodyBytes;
+                  }
+                } catch (e) {
+                  debugPrint('Could not fetch logo bytes: $e');
+                }
+              }
+            } catch (e) {
+              debugPrint('Error getting logo bytes: $e');
+            }
+            await _regenerateAllPdfsWithFirebaseFunctions(logoBytes);
           } catch (e) {
             debugPrint('Warning: Failed to regenerate PDFs: $e');
             // Don't fail the whole operation if regeneration fails
@@ -449,17 +428,16 @@ class _SettingsPageState extends State<SettingsPage> {
           children: [
             Icon(Icons.warning, color: Colors.orange),
             SizedBox(width: 8),
-            Text('Reset Settings'),
+            Text('Reset Color Theme'),
           ],
         ),
         content: const Text(
-          'Are you sure you want to reset all theme settings to default values? This will reset:\n\n'
+          'Are you sure you want to reset the color theme to default values? This will reset:\n\n'
           '• Primary Color\n'
           '• Secondary Color\n'
           '• Accent Color\n'
-          '• Text Color\n'
-          '• School Name\n'
-          '• Logo\n\n'
+          '• Text Color\n\n'
+          'Note: School name and logo will remain unchanged.\n\n'
           'This action cannot be undone.',
         ),
         actions: [
@@ -504,21 +482,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               SizedBox(width: 16),
-              Text('Resetting to defaults...'),
+              Text('Resetting color theme to defaults...'),
             ],
           ),
           duration: Duration(seconds: 2),
         ),
       );
 
-      // Default values
+      // Default color values
       const defaultPrimaryColor = Colors.blue;
       const defaultSecondaryColor = Colors.blue;
       const defaultAccentColor = Colors.blue;
       const defaultTextColor = Color(0xFF212121);
-      const defaultSchoolName = 'School Admin Panel';
 
-      // Reset all colors
+      // Reset all colors only
       await widget.themeService.updatePrimaryColor(
         defaultPrimaryColor.shade700,
         schoolId: widget.schoolId,
@@ -540,35 +517,12 @@ class _SettingsPageState extends State<SettingsPage> {
         firestoreService: widget.firestoreService,
       );
 
-      // Reset school name
-      await widget.themeService.updateSchoolName(
-        defaultSchoolName,
-        schoolId: widget.schoolId,
-        firestoreService: widget.firestoreService,
-      );
-      _schoolNameController.text = defaultSchoolName;
-
-      // Reset logo
-      if (widget.schoolId.isNotEmpty) {
-        try {
-          await widget.firestoreService.deleteLogo(widget.schoolId);
-        } catch (e) {
-          debugPrint('Error deleting logo from storage: $e');
-        }
-      }
-      setState(() {
-        _selectedLogoPath = null;
-      });
-      await widget.themeService.updateLogoPath(
-        null,
-        schoolId: widget.schoolId,
-        firestoreService: widget.firestoreService,
-      );
+      // Note: School name and logo are NOT reset - they remain unchanged
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('All settings have been reset to default values'),
+          content: Text('Color theme has been reset to default values'),
           backgroundColor: Colors.green,
           duration: Duration(seconds: 3),
         ),
@@ -577,7 +531,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error resetting settings: $e'),
+          content: Text('Error resetting color theme: $e'),
           backgroundColor: Colors.red,
         ),
       );
@@ -1197,38 +1151,38 @@ class _PageAppBar extends StatelessWidget {
               },
             ),
           // Logo (desktop) - show before search bar
-          if (!isMobile) ...[
-            if (themeService.logoPath != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: WebSafeImage(
-                  imagePath: themeService.logoPath,
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                  placeholder: Icon(
-                    Icons.school,
-                    size: 40,
-                    color: themeService.primaryColor,
-                  ),
-                ),
-              )
-            else
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: themeService.primaryColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  Icons.school,
-                  size: 24,
-                  color: themeService.primaryColor,
-                ),
-              ),
-            const SizedBox(width: 12),
-          ],
+          // if (!isMobile) ...[
+          //   if (themeService.logoPath != null)
+          //     ClipRRect(
+          //       borderRadius: BorderRadius.circular(8),
+          //       child: WebSafeImage(
+          //         imagePath: themeService.logoPath,
+          //         width: 40,
+          //         height: 40,
+          //         fit: BoxFit.cover,
+          //         placeholder: Icon(
+          //           Icons.school,
+          //           size: 40,
+          //           color: themeService.primaryColor,
+          //         ),
+          //       ),
+          //     )
+          //   else
+          //     Container(
+          //       width: 40,
+          //       height: 40,
+          //       decoration: BoxDecoration(
+          //         color: themeService.primaryColor.withValues(alpha: 0.1),
+          //         borderRadius: BorderRadius.circular(8),
+          //       ),
+          //       child: Icon(
+          //         Icons.school,
+          //         size: 24,
+          //         color: themeService.primaryColor,
+          //       ),
+          //     ),
+          //   const SizedBox(width: 12),
+          // ],
           // Center - Search Bar
           Expanded(
             child: Container(
@@ -1480,9 +1434,7 @@ class _LoadingDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            LoadingWidget(
-              color: primaryColor,
-            ),
+            LoadingWidget(color: primaryColor),
             const SizedBox(height: 24),
             Text(
               message,

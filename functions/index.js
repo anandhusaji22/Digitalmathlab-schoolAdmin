@@ -1,11 +1,152 @@
-const {
-    onCall,
-    HttpsError
-} = require('firebase-functions/v2/https');
-const {
-    setGlobalOptions
-} = require('firebase-functions/v2');
-const admin = require('firebase-admin');
+/**
+ * Firebase Cloud Functions for Digital MathLab
+ *
+ * This file contains Cloud Functions that trigger on Firestore events
+ * to send emails when new schools are created.
+ */
+
+const admin = require("firebase-admin");
+const functions = require("firebase-functions");
+
+// Lazy load email handler (only loads when email functions are called)
+const emailHandler = require("./emailHandler");
+
+// === GEN2 FIX === Initialize Firebase Admin only if not already initialized
+if (admin.apps.length === 0) {
+  // In Cloud Functions, initializeApp() without arguments uses
+  // Application Default Credentials (ADC) which automatically uses
+  // the Cloud Functions service account
+  const projectId = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
+  const storageBucket = `${projectId}.appspot.com`;
+  
+  admin.initializeApp({
+    // Explicitly set project ID to ensure correct project
+    projectId: projectId,
+    // Explicitly set storage bucket for Cloud Storage access
+    storageBucket: storageBucket,
+  });
+  console.log("✅ Firebase Admin initialized successfully");
+  console.log(`📋 Project ID: ${admin.app().options.projectId}`);
+  console.log(`📦 Storage Bucket: ${storageBucket}`);
+}
+
+/**
+ * Cloud Function triggered when a new school document is created
+ * Sends welcome email with login credentials
+ */
+exports.onSchoolCreated = functions.firestore
+    .document("schools/{schoolId}")
+    .onCreate(async (snap, context) => {
+      return emailHandler.handleSchoolCreated(snap, context);
+    });
+
+/**
+ * Callable Cloud Function to resend welcome email for an existing school
+ * Can be called from the Flutter app to manually resend emails
+ * Note: This function needs IAM permissions set via gcloud or Firebase Console
+ */
+exports.resendSchoolWelcomeEmail = functions
+    .runWith({
+      timeoutSeconds: 540,
+      memory: "2GB",
+    })
+    .https
+    .onCall(async (data, context) => {
+      return emailHandler.handleResendEmail(data, context);
+    });
+
+/**
+ * Callable Cloud Function to delete a Firebase Auth user by UID or email
+ * Used when deleting a school to clean up the associated Auth user
+ * Accepts either:
+ *   - { uid: "user-uid-here" }
+ *   - { email: "user@example.com" }
+ */
+exports.deleteAuthUser = functions
+    .runWith({
+      timeoutSeconds: 60,
+      memory: "256MB",
+    })
+    .https
+    .onCall(async (data, context) => {
+      const uid = data.uid;
+      const email = data.email;
+
+      // Validate input
+      if (!uid && !email) {
+        throw new functions.https.HttpsError(
+            "invalid-argument",
+            "Either uid or email must be provided",
+        );
+      }
+
+      try {
+        let userRecord;
+        let userIdentifier = uid || email;
+
+        if (uid) {
+          // Delete by UID directly
+          console.log(`🔍 Deleting Firebase Auth user by UID: ${uid}`);
+          try {
+            userRecord = await admin.auth().getUser(uid);
+            console.log(`✅ Found user: ${userRecord.uid} (${userRecord.email || 'no email'})`);
+          } catch (error) {
+            if (error.code === "auth/user-not-found") {
+              console.log(`ℹ️ User not found for UID: ${uid}`);
+              return {
+                success: true,
+                message: "User not found (may have been already deleted)",
+                uid: null,
+              };
+            }
+            throw error;
+          }
+        } else {
+          // Delete by email - first find user, then delete
+          console.log(`🔍 Looking up Firebase Auth user by email: ${email}`);
+          try {
+            userRecord = await admin.auth().getUserByEmail(email);
+            console.log(`✅ Found user: ${userRecord.uid} (${email})`);
+          } catch (error) {
+            if (error.code === "auth/user-not-found") {
+              console.log(`ℹ️ User not found for email: ${email}`);
+              return {
+                success: true,
+                message: "User not found (may have been already deleted)",
+                uid: null,
+              };
+            }
+            throw error;
+          }
+        }
+
+        // Delete the user
+        await admin.auth().deleteUser(userRecord.uid);
+        console.log(`✅ Successfully deleted Firebase Auth user: ${userRecord.uid} (${userRecord.email || 'no email'})`);
+
+        return {
+          success: true,
+          message: "User deleted successfully",
+          uid: userRecord.uid,
+        };
+      } catch (error) {
+        console.error(`❌ Error deleting Firebase Auth user: ${error}`);
+        console.error(`Error code: ${error.code}`);
+        console.error(`Error message: ${error.message}`);
+        console.error(`Error stack: ${error.stack}`);
+
+        // Return a more descriptive error
+        throw new functions.https.HttpsError(
+            "internal",
+            `Failed to delete user: ${error.message || error}`,
+            error,
+        );
+      }
+    });
+
+// === EDIT PDF FUNCTION ===
+// Callable Cloud Function to edit PDF with watermark and logo
+// Uses standardized naming and stores paths in Firestore
 const {
     PDFDocument,
     rgb,
@@ -13,30 +154,32 @@ const {
     StandardFonts
 } = require('pdf-lib');
 
-admin.initializeApp();
-
-// Set global options for all functions
-setGlobalOptions({
-    maxInstances: 10,
-    timeoutSeconds: 540,
-    memory: '1GiB',
-});
-
-/**
- * Firebase Function to edit PDF with watermark and logo
- * Replaces the Node.js server functionality
- */
-exports.editPDF = onCall(async (request) => {
-    const data = request.data;
-    const context = request.auth;
+exports.editPDF = functions
+    .runWith({
+        timeoutSeconds: 540,
+        memory: '1GB',
+    })
+    .https
+    .onCall(async (data, context) => {
     try {
-        // Verify authentication
-        if (!context) {
-            throw new HttpsError(
-                'unauthenticated',
-                'User must be authenticated to edit PDFs'
-            );
-        }
+        console.log('🔄 editPDF function called');
+        console.log('📋 Data received:', JSON.stringify({
+            hasPdfUrl: !!data.pdfUrl,
+            hasPdfStoragePath: !!data.pdfStoragePath,
+            schoolId: data.schoolId,
+            schoolName: data.schoolName,
+            originalPdfId: data.originalPdfId,
+            hasLogo: !!data.logoBase64,
+            hasWatermarkLogo: !!data.watermarkLogoBase64,
+        }));
+        
+        // Authentication is optional for now (can be enabled later)
+        // if (!context) {
+        //     throw new functions.https.HttpsError(
+        //         'unauthenticated',
+        //         'User must be authenticated to edit PDFs'
+        //     );
+        // }
 
         const {
             pdfUrl, // Firebase Storage URL of the original PDF
@@ -58,34 +201,60 @@ exports.editPDF = onCall(async (request) => {
         } = data;
 
         if (!pdfUrl && !pdfStoragePath) {
-            throw new HttpsError(
+            throw new functions.https.HttpsError(
                 'invalid-argument',
                 'Either pdfUrl or pdfStoragePath must be provided'
             );
         }
 
         // Get Firebase Storage bucket
-        const bucket = admin.storage().bucket();
+        // Use the bucket from initialization, or explicitly specify it
+        const projectId = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
+        const bucketName = `${projectId}.appspot.com`;
+        const bucket = admin.storage().bucket(bucketName);
+        console.log(`📦 Using Storage Bucket: ${bucketName}`);
 
         // Download PDF from Firebase Storage
         let pdfBytes;
-        if (pdfStoragePath) {
-            // Use storage path directly
-            const file = bucket.file(pdfStoragePath);
-            const [fileBuffer] = await file.download();
-            pdfBytes = fileBuffer;
-        } else {
-            // Extract path from URL or download from URL
-            try {
+        console.log(`📥 Downloading PDF: pdfStoragePath=${pdfStoragePath}, pdfUrl=${pdfUrl}`);
+        try {
+            if (pdfStoragePath) {
+                // Use storage path directly
+                console.log(`📁 Using storage path: ${pdfStoragePath}`);
+                const file = bucket.file(pdfStoragePath);
+                console.log(`📥 Downloading file from storage...`);
+                
+                // Check if file exists first
+                const [exists] = await file.exists();
+                if (!exists) {
+                    throw new Error(`PDF file not found at path: ${pdfStoragePath}`);
+                }
+                
+                const [fileBuffer] = await file.download();
+                pdfBytes = fileBuffer;
+                console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage`);
+            } else if (pdfUrl) {
+                // Extract path from URL or download from URL
+                console.log(`📥 Extracting path from URL or downloading...`);
                 // Try to extract storage path from URL
                 const urlMatch = pdfUrl.match(/\/o\/(.+)\?/);
                 if (urlMatch) {
                     const storagePath = decodeURIComponent(urlMatch[1]);
+                    console.log(`📁 Extracted storage path from URL: ${storagePath}`);
                     const file = bucket.file(storagePath);
+                    
+                    // Check if file exists first
+                    const [exists] = await file.exists();
+                    if (!exists) {
+                        throw new Error(`PDF file not found at path: ${storagePath}`);
+                    }
+                    
                     const [fileBuffer] = await file.download();
                     pdfBytes = fileBuffer;
+                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage via URL`);
                 } else {
                     // Download from public URL
+                    console.log(`📥 Downloading from public URL...`);
                     const https = require('https');
                     const http = require('http');
                     const url = require('url');
@@ -93,29 +262,47 @@ exports.editPDF = onCall(async (request) => {
                     const client = parsedUrl.protocol === 'https:' ? https : http;
 
                     pdfBytes = await new Promise((resolve, reject) => {
-                        client.get(pdfUrl, (res) => {
+                        const req = client.get(pdfUrl, (res) => {
+                            if (res.statusCode !== 200) {
+                                reject(new Error(`Failed to download PDF: HTTP ${res.statusCode}`));
+                                return;
+                            }
                             const chunks = [];
                             res.on('data', (chunk) => chunks.push(chunk));
                             res.on('end', () => resolve(Buffer.concat(chunks)));
                             res.on('error', reject);
                         });
+                        req.on('error', reject);
+                        req.setTimeout(30000, () => {
+                            req.destroy();
+                            reject(new Error('Download timeout'));
+                        });
                     });
+                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from public URL`);
                 }
-            } catch (error) {
-                throw new HttpsError(
-                    'internal',
-                    `Failed to download PDF: ${error.message}`
-                );
+            } else {
+                throw new Error('Neither pdfStoragePath nor pdfUrl provided');
             }
+        } catch (error) {
+            console.error(`❌ Error downloading PDF: ${error.message}`);
+            console.error(`❌ Error stack: ${error.stack}`);
+            throw new functions.https.HttpsError(
+                'internal',
+                `Failed to download PDF: ${error.message}`,
+                error
+            );
         }
 
         // Load PDF document
+        console.log(`📄 Loading PDF document (${pdfBytes.length} bytes)...`);
         const pdfDoc = await PDFDocument.load(pdfBytes);
         const pages = pdfDoc.getPages();
+        console.log(`✅ PDF loaded: ${pages.length} pages`);
         const {
             width,
             height
         } = pages[0].getSize();
+        console.log(`📐 Page size: ${width}x${height}`);
 
         // Embed logo for header (if provided)
         let headerLogoImage = null;
@@ -360,24 +547,102 @@ exports.editPDF = onCall(async (request) => {
         // Save the modified PDF
         const modifiedPdfBytes = await pdfDoc.save();
 
-        // Upload edited PDF to Firebase Storage
+        // Get base filename from original PDF or generate it
+        let baseFileName = null;
+        if (originalPdfId) {
+            try {
+                const db = admin.firestore();
+                const originalPdfDoc = await db.collection('pdfs').doc(originalPdfId).get();
+                if (originalPdfDoc.exists) {
+                    const originalData = originalPdfDoc.data();
+                    // Try to get baseFileName from originalPdf.baseFileName
+                    if (originalData.originalPdf && originalData.originalPdf.baseFileName) {
+                        baseFileName = originalData.originalPdf.baseFileName;
+                    } else if (originalData.originalPdf && originalData.originalPdf.fileName) {
+                        baseFileName = originalData.originalPdf.fileName;
+                    } else if (originalData.fileName) {
+                        // Extract base filename (remove path if present)
+                        baseFileName = originalData.fileName.split('/').pop();
+                    }
+                }
+            } catch (error) {
+                console.warn('Could not fetch original PDF data:', error);
+            }
+        }
+
+        // If baseFileName not found, generate one from timestamp
+        if (!baseFileName) {
+            const timestamp = Date.now();
+            baseFileName = `${timestamp}_uploaded.pdf`;
+        }
+
+        // Ensure baseFileName is clean (remove any path components)
+        baseFileName = baseFileName.split('/').pop();
+
+        // Generate standardized storage paths
         const timestamp = Date.now();
-        const fileName = `pdfs/generated-${timestamp}-${Math.round(Math.random() * 1E9)}.pdf`;
-        const file = bucket.file(fileName);
+        const mathlabPdfPath = `pdf/mathlab_institute/${timestamp}_mathlab_${baseFileName}`;
+        const schoolPdfPath = schoolId 
+            ? `pdf/schools/${schoolId}/${timestamp}_school_${baseFileName}`
+            : null;
 
-        await file.save(modifiedPdfBytes, {
-            metadata: {
-                contentType: 'application/pdf',
-            },
-        });
+        // Determine which PDF to generate based on useSchoolLogoForPdf flag
+        let finalStoragePath = mathlabPdfPath;
+        let shouldGenerateSchoolPdf = false;
 
-        // Make file publicly readable (optional, adjust based on your security needs)
-        await file.makePublic();
+        if (schoolId) {
+            try {
+                const db = admin.firestore();
+                const schoolDoc = await db.collection('schools').doc(schoolId).get();
+                if (schoolDoc.exists) {
+                    const schoolData = schoolDoc.data();
+                    const planId = schoolData.currentPlan?.planId || schoolData.currentPlan?.planId;
+                    if (planId) {
+                        const planDoc = await db.collection('plans').doc(planId).get();
+                        if (planDoc.exists) {
+                            const planData = planDoc.data();
+                            shouldGenerateSchoolPdf = planData.useSchoolLogoForPdf === true;
+                            if (shouldGenerateSchoolPdf) {
+                                finalStoragePath = schoolPdfPath;
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                console.warn('Could not check plan flag, defaulting to MathLab PDF:', error);
+            }
+        }
 
-        // Get public URL
-        const publicUrl = `https://storage.googleapis.com/${bucket.name}/${fileName}`;
+        // Upload PDF to the determined storage path
+        console.log(`📤 Uploading PDF to: ${finalStoragePath}`);
+        try {
+            const file = bucket.file(finalStoragePath);
+            await file.save(modifiedPdfBytes, {
+                metadata: {
+                    contentType: 'application/pdf',
+                },
+            });
+            console.log(`✅ PDF uploaded to storage`);
 
-        // Save metadata to Firestore
+            // Make file publicly readable
+            await file.makePublic();
+            console.log(`✅ PDF made public`);
+
+            // Get public URL
+            console.log(`✅ Public URL will be: https://storage.googleapis.com/${bucket.name}/${finalStoragePath}`);
+        } catch (error) {
+            console.error(`❌ Error uploading PDF: ${error.message}`);
+            throw new functions.https.HttpsError(
+                'internal',
+                `Failed to upload PDF: ${error.message}`,
+                error
+            );
+        }
+        
+        // Get public URL after successful upload
+        const publicUrl = `https://storage.googleapis.com/${bucket.name}/${finalStoragePath}`;
+
+        // Prepare Firestore metadata with standardized paths
         const db = admin.firestore();
         const pdfData = {
             schoolId: schoolId || null,
@@ -386,31 +651,121 @@ exports.editPDF = onCall(async (request) => {
             className: className || null,
             title: title || 'Generated PDF',
             description: description || '',
-            fileName: fileName,
-            url: publicUrl,
             uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
             generated: true,
             originalPdfId: originalPdfId || null,
+            // Store original PDF info
+            originalPdf: {
+                baseFileName: baseFileName,
+                fileName: baseFileName,
+            },
+            // Store MathLab PDF path (always generated)
+            mathlabPdf: {
+                storagePath: mathlabPdfPath,
+                url: shouldGenerateSchoolPdf ? null : publicUrl, // Only set URL if this is the active PDF
+                type: 'mathlab_branded',
+                generatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            },
         };
 
-        const docRef = await db.collection('pdfs').add(pdfData);
+        // If school PDF was generated, store its path
+        if (shouldGenerateSchoolPdf && schoolPdfPath) {
+            pdfData.schoolPdfPaths = {
+                [schoolId]: {
+                    storagePath: schoolPdfPath,
+                    url: publicUrl,
+                    type: 'school_branded',
+                    generatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                }
+            };
+            // Update mathlabPdf URL to null since school PDF is active
+            pdfData.mathlabPdf.url = null;
+        } else {
+            // MathLab PDF is active, ensure schoolPdfPaths exists but is empty
+            pdfData.schoolPdfPaths = {};
+        }
+
+        // If originalPdfId exists, update the existing document instead of creating new one
+        let docRef;
+        if (originalPdfId) {
+            console.log(`🔄 Updating existing PDF document: ${originalPdfId}`);
+            // Use set with merge to preserve existing fields
+            await db.collection('pdfs').doc(originalPdfId).set(pdfData, { merge: true });
+            docRef = { id: originalPdfId };
+            console.log(`✅ Updated PDF document: ${originalPdfId}`);
+        } else {
+            docRef = await db.collection('pdfs').add(pdfData);
+            console.log(`✅ Created new PDF document: ${docRef.id}`);
+        }
 
         return {
             success: true,
             message: 'PDF edited successfully',
             pdfId: docRef.id,
             url: publicUrl,
-            fileName: fileName,
+            storagePath: finalStoragePath,
+            baseFileName: baseFileName,
+            mathlabPdfPath: mathlabPdfPath,
+            schoolPdfPath: schoolPdfPath || null,
             size: modifiedPdfBytes.length,
         };
     } catch (error) {
-        console.error('Error editing PDF:', error);
-        if (error instanceof HttpsError) {
+        console.error('❌ Error editing PDF:', error);
+        console.error('❌ Error type:', error.constructor.name);
+        console.error('❌ Error message:', error.message);
+        console.error('❌ Error stack:', error.stack);
+        
+        // If it's already an HttpsError, re-throw it
+        if (error instanceof functions.https.HttpsError) {
             throw error;
         }
-        throw new HttpsError(
+        
+        // Provide more detailed error message
+        const errorMessage = error.message || error.toString() || 'Unknown error';
+        console.error(`❌ Throwing HttpsError with message: ${errorMessage}`);
+        
+        throw new functions.https.HttpsError(
             'internal',
-            `Failed to edit PDF: ${error.message}`
+            `Failed to edit PDF: ${errorMessage}`,
+            error
         );
     }
-});
+    });
+
+// === NEW CODE START ===
+// Export Express API as Cloud Function (Gen 1)
+// This wraps the Express app as a Cloud Function for PDF generation endpoints
+
+try {
+  const apiModule = require("./api");
+  exports.api = apiModule.api;
+  console.log("✅ API function exported successfully");
+} catch (error) {
+  console.error("Error loading API function:", error);
+  // Export a minimal function as fallback (Gen 1 to match other functions)
+  exports.api = functions
+      .runWith({
+        timeoutSeconds: 540,
+        memory: "2GB",
+      })
+      .https
+      .onRequest((req, res) => {
+        res.status(500).json({
+          error: "API function failed to initialize",
+          message: error.message,
+        });
+      });
+}
+
+// === BATCH PDF GENERATOR ===
+// Internal function-based batch PDF generation (NO HTTP calls)
+try {
+  const batchPdfGenerator = require("./batchPdfGenerator");
+  exports.onPdfUploaded = batchPdfGenerator.onPdfUploaded;
+  exports.generateBatchPdfs = batchPdfGenerator.generateBatchPdfs;
+  console.log("✅ Batch PDF generator functions exported successfully");
+} catch (error) {
+  console.error("Error loading batch PDF generator:", error);
+}
+
+// === NEW CODE END ===

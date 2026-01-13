@@ -36,37 +36,32 @@ class AppSidebar extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.white),
             child: Center(
               child: Container(
-                width: 286,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: Row(
                   children: [
+                    SizedBox(width: 10),
                     // Logo or Icon
                     Container(
-                      width: 40,
-                      height: 40,
+                      width: 100,
+                      height: 100,
                       decoration: BoxDecoration(
-                        color: themeService.primaryColor.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: themeService.logoPath != null
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: WebSafeImage(
-                                imagePath: themeService.logoPath,
-                                width: 40,
-                                height: 40,
-                                fit: BoxFit.cover,
-                                placeholder: Icon(
-                                  Icons.admin_panel_settings,
-                                  color: themeService.primaryColor,
-                                  size: 24,
-                                ),
+                          ? WebSafeImage(
+                              imagePath: themeService.logoPath,
+                              width: 60,
+                              height: 60,
+                              fit: BoxFit.contain,
+                              placeholder: Icon(
+                                Icons.admin_panel_settings,
+                                color: themeService.primaryColor,
+                                size: 36,
                               ),
                             )
                           : Icon(
                               Icons.admin_panel_settings,
                               color: themeService.primaryColor,
-                              size: 24,
+                              size: 36,
                             ),
                     ),
                     const SizedBox(width: 12),
@@ -82,12 +77,13 @@ class AppSidebar extends StatelessWidget {
                               fontSize: 31,
                               fontWeight: FontWeight.w600,
                             ),
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           );
                         },
                       ),
                     ),
+                    SizedBox(width: 5),
                   ],
                 ),
               ),

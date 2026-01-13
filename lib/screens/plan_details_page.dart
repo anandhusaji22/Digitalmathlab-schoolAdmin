@@ -85,20 +85,28 @@ class _PlanDetailsContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cardPadding = isMobile ? 16.0 : isTablet ? 20.0 : 22.0;
+    final cardPadding = isMobile
+        ? 16.0
+        : isTablet
+        ? 20.0
+        : 22.0;
 
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.all(isMobile ? 12 : isTablet ? 16 : 24),
+        padding: EdgeInsets.all(
+          isMobile
+              ? 12
+              : isTablet
+              ? 16
+              : 24,
+        ),
         child: StreamBuilder<School>(
           stream: firestoreService.getSchoolStream(schoolId),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting &&
                 !snapshot.hasData) {
               return Center(
-                child: LoadingWidget(
-                  color: themeService.primaryColor,
-                ),
+                child: LoadingWidget(color: themeService.primaryColor),
               );
             }
             if (snapshot.hasError) {
@@ -118,10 +126,7 @@ class _PlanDetailsContent extends StatelessWidget {
               return Center(
                 child: Text(
                   'Your plan is not active. Please contact support to renew.',
-                  style: GoogleFonts.outfit(
-                    color: Colors.red,
-                    fontSize: 16,
-                  ),
+                  style: GoogleFonts.outfit(color: Colors.red, fontSize: 16),
                   textAlign: TextAlign.center,
                 ),
               );
@@ -166,8 +171,7 @@ class _PlanDetailsContent extends StatelessWidget {
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color:
-                            themeService.primaryColor.withValues(alpha: 0.3),
+                        color: themeService.primaryColor.withValues(alpha: 0.3),
                         width: 1,
                       ),
                     ),
@@ -196,8 +200,8 @@ class _PlanDetailsContent extends StatelessWidget {
                                       fontSize: isMobile
                                           ? 18
                                           : isTablet
-                                              ? 20
-                                              : 24,
+                                          ? 20
+                                          : 24,
                                       fontWeight: FontWeight.w600,
                                       color: Colors.black,
                                       height: 1.2,
@@ -210,8 +214,8 @@ class _PlanDetailsContent extends StatelessWidget {
                                       fontSize: isMobile
                                           ? 14
                                           : isTablet
-                                              ? 15
-                                              : 16,
+                                          ? 15
+                                          : 16,
                                       fontWeight: FontWeight.w500,
                                       color: Colors.grey.shade700,
                                       height: 1.2,
@@ -220,9 +224,28 @@ class _PlanDetailsContent extends StatelessWidget {
                                 ],
                               ),
                             ),
+                            Text(
+                              'School ID: $schoolId',
+                              style: GoogleFonts.outfit(
+                                fontSize: isMobile
+                                    ? 12
+                                    : isTablet
+                                    ? 13
+                                    : 14,
+                                fontWeight: FontWeight.w700,
+                                color: const Color.fromARGB(255, 72, 72, 72),
+                                height: 1.2,
+                              ),
+                            ),
                           ],
                         ),
-                        SizedBox(height: isMobile ? 16 : isTablet ? 20 : 20),
+                        SizedBox(
+                          height: isMobile
+                              ? 16
+                              : isTablet
+                              ? 20
+                              : 20,
+                        ),
                         Row(
                           children: [
                             Expanded(
@@ -236,8 +259,8 @@ class _PlanDetailsContent extends StatelessWidget {
                                       fontSize: isMobile
                                           ? 14
                                           : isTablet
-                                              ? 15
-                                              : 16,
+                                          ? 15
+                                          : 16,
                                       fontWeight: FontWeight.w400,
                                       color: Colors.grey.shade600,
                                       height: 1.2,
@@ -250,8 +273,7 @@ class _PlanDetailsContent extends StatelessWidget {
                                       value: daysRemaining / 365,
                                       minHeight: 8,
                                       backgroundColor: Colors.grey.shade200,
-                                      valueColor:
-                                          AlwaysStoppedAnimation<Color>(
+                                      valueColor: AlwaysStoppedAnimation<Color>(
                                         themeService.primaryColor,
                                       ),
                                     ),
@@ -266,8 +288,8 @@ class _PlanDetailsContent extends StatelessWidget {
                                 fontSize: isMobile
                                     ? 18
                                     : isTablet
-                                        ? 19
-                                        : 20,
+                                    ? 19
+                                    : 20,
                                 fontWeight: FontWeight.w600,
                                 color: Colors.black,
                                 height: 1.0,
@@ -275,7 +297,13 @@ class _PlanDetailsContent extends StatelessWidget {
                             ),
                           ],
                         ),
-                        SizedBox(height: isMobile ? 16 : isTablet ? 20 : 20),
+                        SizedBox(
+                          height: isMobile
+                              ? 16
+                              : isTablet
+                              ? 20
+                              : 20,
+                        ),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.start,
                           children: [
@@ -292,8 +320,8 @@ class _PlanDetailsContent extends StatelessWidget {
                               width: isMobile
                                   ? 12
                                   : isTablet
-                                      ? 14
-                                      : 16,
+                                  ? 14
+                                  : 16,
                             ),
                             Expanded(
                               child: _PlanDateBox(
@@ -342,7 +370,11 @@ class _PlanDateBox extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       constraints: BoxConstraints(
-        minHeight: isMobile ? 60 : isTablet ? 68 : 73,
+        minHeight: isMobile
+            ? 60
+            : isTablet
+            ? 68
+            : 73,
       ),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
@@ -361,7 +393,11 @@ class _PlanDateBox extends StatelessWidget {
           Text(
             title,
             style: GoogleFonts.outfit(
-              fontSize: isMobile ? 12 : isTablet ? 13 : 14,
+              fontSize: isMobile
+                  ? 12
+                  : isTablet
+                  ? 13
+                  : 14,
               fontWeight: FontWeight.w400,
               color: Colors.grey.shade600,
               height: 1.2,
@@ -371,7 +407,11 @@ class _PlanDateBox extends StatelessWidget {
           Text(
             date,
             style: GoogleFonts.outfit(
-              fontSize: isMobile ? 16 : isTablet ? 17 : 18,
+              fontSize: isMobile
+                  ? 16
+                  : isTablet
+                  ? 17
+                  : 18,
               fontWeight: FontWeight.w600,
               color: Colors.black,
               height: 1.0,

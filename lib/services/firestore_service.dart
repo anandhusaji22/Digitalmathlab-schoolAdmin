@@ -1,9 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction;
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:convert';
 import '../widgets/file_image_helper.dart'
     if (dart.library.html) '../widgets/file_image_helper_stub.dart'
     as file_helper;
@@ -789,6 +792,105 @@ class FirestoreService {
     }
   }
 
+  // Upload original PDF to Firebase Storage with standardized naming
+  // Path format: pdf/original/{timestamp}_{originalFilename}
+  // Creates Firestore document with proper metadata structure
+  Future<Map<String, dynamic>> uploadOriginalPdf({
+    required String schoolId,
+    required String originalFileName,
+    required Uint8List pdfBytes,
+    String? classId,
+    String? className,
+    String? title,
+    String? description,
+  }) async {
+    try {
+      debugPrint('📤 Starting original PDF upload for schoolId: $schoolId');
+      debugPrint('📄 Original filename: $originalFileName');
+
+      // Generate standardized base filename: {timestamp}_{originalFilename}
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      
+      // Clean original filename (remove path components, ensure .pdf extension)
+      String cleanFileName = originalFileName.split('/').last;
+      if (!cleanFileName.toLowerCase().endsWith('.pdf')) {
+        cleanFileName = '$cleanFileName.pdf';
+      }
+      
+      final baseFileName = '${timestamp}_$cleanFileName';
+      final originalStoragePath = 'pdf/original/$baseFileName';
+
+      debugPrint('📁 Storage path: $originalStoragePath');
+      debugPrint('📝 Base filename: $baseFileName');
+
+      // Upload to Firebase Storage
+      final ref = _storage.ref().child(originalStoragePath);
+      final metadata = SettableMetadata(
+        contentType: 'application/pdf',
+        customMetadata: {
+          'schoolId': schoolId,
+          'type': 'original',
+          'originalFileName': originalFileName,
+          'baseFileName': baseFileName,
+        },
+      );
+
+      final uploadTask = ref.putData(pdfBytes, metadata);
+      final snapshot = await uploadTask;
+
+      if (snapshot.state != TaskState.success) {
+        throw Exception(
+          'Upload did not complete successfully. State: ${snapshot.state}',
+        );
+      }
+
+      // Get download URL
+      final downloadUrl = await snapshot.ref.getDownloadURL();
+      debugPrint('✅ Original PDF uploaded successfully');
+      debugPrint('🔗 Download URL: $downloadUrl');
+
+      // Create Firestore document with standardized metadata structure
+      final pdfData = {
+        'schoolId': schoolId,
+        'classId': classId,
+        'className': className ?? 'Uncategorized',
+        'title': title ?? cleanFileName.replaceAll('.pdf', ''),
+        'description': description ?? '',
+        'uploadedAt': FieldValue.serverTimestamp(),
+        'generated': false,
+        // Store original PDF info with standardized baseFileName
+        'originalPdf': {
+          'baseFileName': baseFileName,
+          'fileName': baseFileName,
+          'storagePath': originalStoragePath,
+          'url': downloadUrl,
+          'fileSize': pdfBytes.length,
+        },
+        // Initialize empty mathlabPdf and schoolPdfPaths (will be populated when PDF is generated)
+        'mathlabPdf': {},
+        'schoolPdfPaths': {},
+      };
+
+      final docRef = await _firestore.collection('pdfs').add(pdfData);
+      debugPrint('✅ Firestore document created: ${docRef.id}');
+
+      return {
+        'pdfId': docRef.id,
+        'originalStoragePath': originalStoragePath,
+        'baseFileName': baseFileName,
+        'downloadUrl': downloadUrl,
+        'fileSize': pdfBytes.length,
+      };
+    } on FirebaseException catch (e) {
+      debugPrint('❌ Firebase Storage error: ${e.code} - ${e.message}');
+      throw Exception('Error uploading original PDF: ${e.message}');
+    } catch (e, stackTrace) {
+      debugPrint('❌ Error uploading original PDF: $e');
+      debugPrint('Stack trace: $stackTrace');
+      rethrow;
+    }
+  }
+
   // Upload PDF logo to Firebase Storage (separate from regular logo)
   Future<String> uploadPdfLogo(
     String schoolId, {
@@ -946,6 +1048,235 @@ class FirestoreService {
     });
   }
 
+  // Regenerate a PDF using Firebase Functions editPDF
+  // Uses standardized naming and stores paths in Firestore
+  Future<Map<String, dynamic>?> regeneratePdf({
+    required String schoolId,
+    required String pdfId,
+    String? schoolName,
+    String? logoBase64,
+    String? pdfLogoBase64,
+  }) async {
+    try {
+      debugPrint('🔄 Regenerating PDF: pdfId=$pdfId, schoolId=$schoolId');
+
+      // Get PDF document to get original PDF info
+      final pdfDoc = await _firestore.collection('pdfs').doc(pdfId).get();
+      if (!pdfDoc.exists) {
+        throw Exception('PDF document not found: $pdfId');
+      }
+
+      final pdfData = pdfDoc.data();
+      if (pdfData == null) {
+        throw Exception('PDF document has no data: $pdfId');
+      }
+
+      debugPrint('📄 PDF data keys: ${pdfData.keys.toList()}');
+
+      // Try multiple ways to find original PDF path/URL
+      String? originalStoragePath;
+      String? originalUrl;
+
+      // Method 1: Check originalPdf.storagePath (new structure)
+      final originalPdf = pdfData['originalPdf'] as Map<String, dynamic>?;
+      if (originalPdf != null) {
+        originalStoragePath = originalPdf['storagePath'] as String?;
+        originalUrl = originalPdf['url'] as String?;
+        debugPrint('📁 Found originalPdf.storagePath: $originalStoragePath');
+        debugPrint('🔗 Found originalPdf.url: $originalUrl');
+      }
+
+      // Method 2: Check top-level storagePath (old structure)
+      if (originalStoragePath == null) {
+        originalStoragePath = pdfData['storagePath']?.toString();
+        debugPrint('📁 Found top-level storagePath: $originalStoragePath');
+      }
+
+      // Method 3: Check mathlabPdf.storagePath (if original not found)
+      if (originalStoragePath == null) {
+        final mathlabPdf = pdfData['mathlabPdf'] as Map<String, dynamic>?;
+        originalStoragePath = mathlabPdf?['storagePath'] as String?;
+        originalUrl = mathlabPdf?['url'] as String?;
+        debugPrint('📁 Found mathlabPdf.storagePath: $originalStoragePath');
+        debugPrint('🔗 Found mathlabPdf.url: $originalUrl');
+      }
+
+      // Method 4: Check schoolPdfPaths (if original not found)
+      if (originalStoragePath == null) {
+        final schoolPdfPaths = pdfData['schoolPdfPaths'] as Map<String, dynamic>?;
+        final schoolPdf = schoolPdfPaths?[schoolId] as Map<String, dynamic>?;
+        originalStoragePath = schoolPdf?['storagePath'] as String?;
+        originalUrl = schoolPdf?['url'] as String?;
+        debugPrint('📁 Found schoolPdfPaths[$schoolId].storagePath: $originalStoragePath');
+        debugPrint('🔗 Found schoolPdfPaths[$schoolId].url: $originalUrl');
+      }
+
+      // Method 5: Try to get from legacy paths (for old PDFs)
+      if (originalStoragePath == null && originalUrl == null) {
+        debugPrint('⚠️ No original PDF found in metadata, trying legacy paths');
+        
+        // Try school folder first
+        final legacySchoolPath = 'pdf/schools/$schoolId/$pdfId.pdf';
+        try {
+          final ref = _storage.ref().child(legacySchoolPath);
+          await ref.getMetadata();
+          originalStoragePath = legacySchoolPath;
+          debugPrint('✅ Found PDF in legacy school path: $legacySchoolPath');
+        } catch (e) {
+          debugPrint('⚠️ Legacy school path not found: $legacySchoolPath');
+        }
+
+        // Try mathlab folder
+        if (originalStoragePath == null) {
+          final legacyMathlabPath = 'pdf/mathlab_institute/$pdfId.pdf';
+          try {
+            final ref = _storage.ref().child(legacyMathlabPath);
+            await ref.getMetadata();
+            originalStoragePath = legacyMathlabPath;
+            debugPrint('✅ Found PDF in legacy mathlab path: $legacyMathlabPath');
+          } catch (e) {
+            debugPrint('⚠️ Legacy mathlab path not found: $legacyMathlabPath');
+          }
+        }
+      }
+
+      if (originalStoragePath == null && originalUrl == null) {
+        throw Exception(
+          'Original PDF path or URL not found. PDF document structure: ${pdfData.keys.toList()}',
+        );
+      }
+
+      // Get school data for name and logo
+      final school = await getSchool(schoolId);
+      final finalSchoolName = schoolName ?? school?.branding.schoolName ?? '';
+      final finalLogoBase64 = logoBase64 ?? pdfLogoBase64;
+
+      // Get PDF logo if not provided
+      String? finalPdfLogoBase64 = finalLogoBase64;
+      if (finalPdfLogoBase64 == null && school != null) {
+        try {
+          final pdfLogoUrl = school.branding.pdfLogoUrl;
+          if (pdfLogoUrl != null && pdfLogoUrl.isNotEmpty) {
+            // Download PDF logo and convert to base64
+            final response = await http.get(Uri.parse(pdfLogoUrl));
+            if (response.statusCode == 200) {
+              finalPdfLogoBase64 = base64Encode(response.bodyBytes);
+              debugPrint('✅ Loaded PDF logo from branding');
+            }
+          }
+        } catch (e) {
+          debugPrint('⚠️ Could not load PDF logo: $e');
+        }
+      }
+
+      // Get PDF metadata
+      final classId = pdfData['classId']?.toString();
+      final className = pdfData['className']?.toString();
+      final title = pdfData['title']?.toString() ?? 'Generated PDF';
+      final description = pdfData['description']?.toString() ?? '';
+
+      debugPrint('📋 Regeneration params:');
+      debugPrint('   originalStoragePath: $originalStoragePath');
+      debugPrint('   originalUrl: $originalUrl');
+      debugPrint('   schoolName: $finalSchoolName');
+      debugPrint('   hasLogo: ${finalPdfLogoBase64 != null}');
+
+      // Call Firebase Function editPDF
+      final functions = FirebaseFunctions.instance;
+      final callable = functions.httpsCallable('editPDF');
+
+      // Prepare function parameters
+      // Prefer storagePath over URL as it's more reliable
+      final Map<String, dynamic> functionParams = {
+        'schoolId': schoolId,
+        'schoolName': finalSchoolName,
+        'name': finalSchoolName, // For header/footer
+        'title': title,
+        'description': description,
+        'originalPdfId': pdfId,
+        'watermarkPosition': 'center',
+        'watermarkOpacity': 0.3,
+      };
+
+      // Add PDF source (prefer storagePath)
+      if (originalStoragePath != null) {
+        functionParams['pdfStoragePath'] = originalStoragePath;
+        debugPrint('📤 Using pdfStoragePath: $originalStoragePath');
+      } else if (originalUrl != null) {
+        functionParams['pdfUrl'] = originalUrl;
+        debugPrint('📤 Using pdfUrl: $originalUrl');
+      }
+
+      // Add optional fields
+      if (classId != null && classId.isNotEmpty) {
+        functionParams['classId'] = classId;
+      }
+      if (className != null && className.isNotEmpty) {
+        functionParams['className'] = className;
+      }
+      if (finalPdfLogoBase64 != null && finalPdfLogoBase64.isNotEmpty) {
+        functionParams['logoBase64'] = finalPdfLogoBase64;
+        functionParams['watermarkLogoBase64'] = finalPdfLogoBase64;
+        debugPrint('📤 Logo provided (length: ${finalPdfLogoBase64.length})');
+      }
+
+      debugPrint('📤 Calling editPDF with params: ${functionParams.keys.toList()}');
+
+      try {
+        final result = await callable.call(functionParams).timeout(
+          const Duration(seconds: 300),
+        );
+
+        final resultData = result.data as Map<String, dynamic>?;
+        if (resultData == null) {
+          throw Exception('Invalid response from editPDF function: null data');
+        }
+
+        if (resultData['success'] != true) {
+          throw Exception(
+            'PDF regeneration failed: ${resultData['message'] ?? 'Unknown error'}',
+          );
+        }
+
+        debugPrint('✅ PDF regenerated successfully: ${resultData['pdfId']}');
+        return resultData;
+      } on FirebaseFunctionsException catch (e) {
+        debugPrint('❌ Firebase Functions error:');
+        debugPrint('   Code: ${e.code}');
+        debugPrint('   Message: ${e.message}');
+        debugPrint('   Details: ${e.details}');
+        debugPrint('   Stack: ${e.stackTrace}');
+        
+        // Extract more details if available
+        final details = e.details;
+        String errorMessage = e.message ?? 'Unknown error';
+        if (details is Map) {
+          final errorDetail = details['error']?.toString() ?? 
+                            details['message']?.toString();
+          if (errorDetail != null) {
+            errorMessage = errorDetail;
+          }
+        }
+        
+        throw Exception(
+          'Firebase Function error (${e.code}): $errorMessage',
+        );
+      } on TimeoutException catch (e) {
+        debugPrint('❌ Function call timed out: $e');
+        throw Exception('PDF regeneration timed out. Please try again.');
+      } catch (e, stackTrace) {
+        debugPrint('❌ Error calling editPDF function: $e');
+        debugPrint('❌ Error type: ${e.runtimeType}');
+        debugPrint('❌ Stack trace: $stackTrace');
+        rethrow;
+      }
+    } catch (e, stackTrace) {
+      debugPrint('❌ Error regenerating PDF: $e');
+      debugPrint('❌ Stack trace: $stackTrace');
+      rethrow;
+    }
+  }
+
   // Get PDFs stream - filter by school will be done in UI
   Stream<QuerySnapshot> getPdfsStream() {
     return _firestore.collection('pdfs').snapshots();
@@ -974,18 +1305,217 @@ class FirestoreService {
     }
   }
 
-  // Get download URL for a PDF in the school's folder
-  // Path format: pdf/schools/{schoolId}/{pdfId}.pdf
-  Future<String?> getPdfDownloadUrl(String schoolId, String pdfId) async {
+  // Helper function to get PDF storage path from Firestore metadata
+  // Reads stored paths from Firestore document and selects based on useSchoolLogoForPdf flag
+  // Returns the storage path string from mathlabPdf.storagePath or schoolPdfPaths[schoolId].storagePath
+  Future<String?> _getPdfStoragePathFromFirestore(
+    String schoolId,
+    String pdfId,
+  ) async {
     try {
-      final expectedPath = 'pdf/schools/$schoolId/$pdfId.pdf';
-      final ref = _storage.ref().child(expectedPath);
-      final downloadUrl = await ref.getDownloadURL();
-      debugPrint('✅ Got PDF download URL: $expectedPath');
-      return downloadUrl;
+      // Get PDF document from Firestore
+      final pdfDoc = await _firestore.collection('pdfs').doc(pdfId).get();
+      if (!pdfDoc.exists) {
+        debugPrint('⚠️ PDF document not found in Firestore: $pdfId');
+        return null;
+      }
+
+      final pdfData = pdfDoc.data();
+      if (pdfData == null) {
+        debugPrint('⚠️ PDF document has no data: $pdfId');
+        return null;
+      }
+
+      // Check plan flag to determine which PDF to use
+      bool useSchoolLogoForPdf = false;
+      try {
+        final school = await getSchool(schoolId);
+        if (school != null) {
+          final planId = school.currentPlan.planId;
+          if (planId.isNotEmpty) {
+            final planData = await getPlanData(planId);
+            useSchoolLogoForPdf = planData?['useSchoolLogoForPdf'] == true;
+          }
+        }
+      } catch (e) {
+        debugPrint('⚠️ Could not check plan flag, defaulting to MathLab PDF: $e');
+      }
+
+      // If useSchoolLogoForPdf is true, try to use school PDF
+      if (useSchoolLogoForPdf) {
+        final schoolPdfPaths = pdfData['schoolPdfPaths'] as Map<String, dynamic>?;
+        if (schoolPdfPaths != null && schoolPdfPaths.containsKey(schoolId)) {
+          final schoolPdfData = schoolPdfPaths[schoolId] as Map<String, dynamic>?;
+          final schoolPath = schoolPdfData?['storagePath'] as String?;
+          if (schoolPath != null && schoolPath.isNotEmpty) {
+            debugPrint(
+              '✅ Using school-branded PDF path from Firestore (useSchoolLogoForPdf=true): $schoolPath',
+            );
+            return schoolPath;
+          }
+        }
+        
+        // If no school PDF in metadata, try legacy school path: pdf/schools/{schoolId}/{pdfId}.pdf
+        debugPrint(
+          '⚠️ useSchoolLogoForPdf=true but no school PDF found in metadata, trying legacy path',
+        );
+        final legacySchoolPath = 'pdf/schools/$schoolId/$pdfId.pdf';
+        
+        // Check if legacy path exists in storage
+        try {
+          final legacyRef = _storage.ref().child(legacySchoolPath);
+          await legacyRef.getMetadata(); // Check if file exists
+          debugPrint(
+            '✅ Using legacy school PDF path (useSchoolLogoForPdf=true): $legacySchoolPath',
+          );
+          return legacySchoolPath;
+        } catch (e) {
+          debugPrint(
+            '⚠️ Legacy school path not found: $legacySchoolPath',
+          );
+          // Continue to MathLab fallback below
+        }
+      }
+
+      // Use MathLab PDF path (only if useSchoolLogoForPdf is false, or school PDFs don't exist)
+      final mathlabPdf = pdfData['mathlabPdf'] as Map<String, dynamic>?;
+      final mathlabPath = mathlabPdf?['storagePath'] as String?;
+      if (mathlabPath != null && mathlabPath.isNotEmpty) {
+        debugPrint(
+          '✅ Using MathLab PDF path from Firestore (useSchoolLogoForPdf=${useSchoolLogoForPdf}): $mathlabPath',
+        );
+        return mathlabPath;
+      }
+
+      // No stored paths found
+      debugPrint(
+        '⚠️ No stored paths found in Firestore for PDF: $pdfId',
+      );
+      return null;
     } catch (e) {
       debugPrint(
-        '❌ Error getting PDF download URL: pdf/schools/$schoolId/$pdfId.pdf - $e',
+        '⚠️ Error reading PDF path from Firestore: $e',
+      );
+      return null;
+    }
+  }
+
+  // Helper function to determine the correct PDF storage path based on plan flag
+  // First tries to read from Firestore metadata, then falls back to constructing path
+  // Returns the storage path string (e.g., 'pdf/schools/{schoolId}/{timestamp}_school_{baseFileName}' or 'pdf/mathlab_institute/{timestamp}_mathlab_{baseFileName}')
+  Future<String> _getPdfStoragePath(String schoolId, String pdfId) async {
+    try {
+      // First, try to get path from Firestore metadata (preferred method)
+      final storedPath = await _getPdfStoragePathFromFirestore(schoolId, pdfId);
+      if (storedPath != null && storedPath.isNotEmpty) {
+        return storedPath;
+      }
+
+      // Fallback: Construct path based on plan flag (for backward compatibility with old PDFs)
+      debugPrint(
+        '⚠️ Falling back to path construction for PDF: $pdfId',
+      );
+
+      // Get school to access current plan
+      final school = await getSchool(schoolId);
+      if (school == null) {
+        debugPrint(
+          '⚠️ School not found: $schoolId, defaulting to mathlab_institute path',
+        );
+        return 'pdf/mathlab_institute/$pdfId.pdf';
+      }
+
+      // Get plan data to check useSchoolLogoForPdf flag
+      final planId = school.currentPlan.planId;
+      if (planId.isEmpty) {
+        debugPrint(
+          '⚠️ School $schoolId has no planId, defaulting to mathlab_institute path',
+        );
+        return 'pdf/mathlab_institute/$pdfId.pdf';
+      }
+
+      final planData = await getPlanData(planId);
+      if (planData == null) {
+        debugPrint(
+          '⚠️ Plan data not found for planId: $planId, defaulting to mathlab_institute path',
+        );
+        return 'pdf/mathlab_institute/$pdfId.pdf';
+      }
+
+      // Check useSchoolLogoForPdf flag
+      final useSchoolLogoForPdf = planData['useSchoolLogoForPdf'] == true;
+
+      if (useSchoolLogoForPdf) {
+        // Use school-branded PDF path (legacy format for backward compatibility)
+        final path = 'pdf/schools/$schoolId/$pdfId.pdf';
+        debugPrint(
+          '✅ Using school-branded PDF path (useSchoolLogoForPdf=true, legacy): $path',
+        );
+        return path;
+      } else {
+        // Use MathLab default PDF path (legacy format for backward compatibility)
+        final path = 'pdf/mathlab_institute/$pdfId.pdf';
+        debugPrint(
+          '✅ Using MathLab default PDF path (useSchoolLogoForPdf=false, legacy): $path',
+        );
+        return path;
+      }
+    } catch (e) {
+      // On any error, default to MathLab path (safer fallback)
+      debugPrint(
+        '⚠️ Error determining PDF path for schoolId=$schoolId, pdfId=$pdfId: $e. Defaulting to mathlab_institute path',
+      );
+      return 'pdf/mathlab_institute/$pdfId.pdf';
+    }
+  }
+
+  // Get download URL for a PDF based on plan's useSchoolLogoForPdf flag
+  // If useSchoolLogoForPdf === true: uses pdf/schools/{schoolId}/{pdfId}.pdf
+  // If useSchoolLogoForPdf === false: uses pdf/mathlab_institute/{pdfId}.pdf
+  // Never attempts to access school PDFs when flag is false (prevents object-not-found errors)
+  Future<String?> getPdfDownloadUrl(String schoolId, String pdfId) async {
+    String? storagePath;
+    
+    try {
+      // Get the correct storage path based on plan flag
+      storagePath = await _getPdfStoragePath(schoolId, pdfId);
+      final ref = _storage.ref().child(storagePath);
+
+      // Attempt to get download URL
+      final downloadUrl = await ref.getDownloadURL();
+      debugPrint('✅ Got PDF download URL: $storagePath');
+      return downloadUrl;
+    } on FirebaseException catch (e) {
+      // Handle Firebase-specific errors
+      if (e.code == 'object-not-found') {
+        debugPrint(
+          '❌ PDF not found at storage path (object-not-found): ${storagePath ?? 'unknown'}',
+        );
+        debugPrint(
+          '   SchoolId: $schoolId, PdfId: $pdfId',
+        );
+        return null;
+      }
+      debugPrint(
+        '❌ Firebase error getting PDF download URL: ${storagePath ?? 'unknown'}',
+      );
+      debugPrint(
+        '   Error code: ${e.code}, Message: ${e.message}',
+      );
+      debugPrint(
+        '   SchoolId: $schoolId, PdfId: $pdfId',
+      );
+      return null;
+    } catch (e) {
+      // Handle any other errors
+      debugPrint(
+        '❌ Error getting PDF download URL: ${storagePath ?? 'unknown'}',
+      );
+      debugPrint(
+        '   Error: $e',
+      );
+      debugPrint(
+        '   SchoolId: $schoolId, PdfId: $pdfId',
       );
       return null;
     }
