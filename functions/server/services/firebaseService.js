@@ -156,29 +156,48 @@ function getStorageBucket(bucketName = null) {
         }
     }
 
-    // Try to get default bucket from app
-    try {
-        const bucket = storage.bucket();
-        if (bucket && bucket.name) {
-            storedBucketName = bucket.name; // Store for future use
-            return bucket;
-        }
-    } catch (error) {
-        // Continue to next attempt
-    }
-
-    // Last resort: try to construct from project ID
+    // ✅ PRIORITIZE firebasestorage.app over default bucket
+    // Try to construct firebasestorage.app bucket FIRST (newer format, matches Flutter)
     try {
         const app = admin.app();
         const projectId = app.options.projectId ||
             (app.options.credential && app.options.credential.projectId);
         if (projectId) {
+            // Try firebasestorage.app first (newer format, matches Flutter uploads)
             const constructedBucket = `${projectId}.firebasestorage.app`;
-            console.log(`Attempting to use constructed bucket: ${constructedBucket}`);
+            console.log(`✅ Attempting to use firebasestorage.app bucket: ${constructedBucket}`);
             storedBucketName = constructedBucket;
-            return storage.bucket(constructedBucket);
+            const bucket = storage.bucket(constructedBucket);
+            console.log(`✅ Using firebasestorage.app bucket: ${constructedBucket}`);
+            return bucket;
         }
     } catch (error) {
+        console.warn(`⚠️ Failed to construct firebasestorage.app bucket: ${error.message}`);
+        // Continue to try default bucket
+    }
+
+    // Fallback: Try to get default bucket from app
+    try {
+        const bucket = storage.bucket();
+        if (bucket && bucket.name) {
+            // ✅ If default bucket is appspot.com, prefer firebasestorage.app instead
+            if (bucket.name.includes('appspot.com')) {
+                const app = admin.app();
+                const projectId = app.options.projectId ||
+                    (app.options.credential && app.options.credential.projectId);
+                if (projectId) {
+                    const firebaseStorageBucket = `${projectId}.firebasestorage.app`;
+                    console.log(`⚠️ Default bucket is appspot.com (${bucket.name}), using firebasestorage.app instead: ${firebaseStorageBucket}`);
+                    storedBucketName = firebaseStorageBucket;
+                    return storage.bucket(firebaseStorageBucket);
+                }
+            }
+            storedBucketName = bucket.name; // Store for future use
+            console.log(`Using default bucket from app: ${bucket.name}`);
+            return bucket;
+        }
+    } catch (error) {
+        console.warn(`Failed to get default bucket: ${error.message}`);
         // Continue to error
     }
 
@@ -256,17 +275,31 @@ async function uploadFile(fileBuffer, storagePath, contentType = 'application/pd
 async function downloadFile(storagePath) {
     try {
         const bucket = getStorageBucket();
+        const bucketName = bucket.name;
+        console.log(`📥 downloadFile() called:`);
+        console.log(`   Bucket: ${bucketName}`);
+        console.log(`   Path: ${storagePath}`);
+        console.log(`   Full path: gs://${bucketName}/${storagePath}`);
+        
         const file = bucket.file(storagePath);
 
+        console.log(`   Checking if file exists...`);
         const [exists] = await file.exists();
         if (!exists) {
+            console.error(`   ❌ File does NOT exist in bucket: ${bucketName}`);
+            console.error(`   ❌ Path: ${storagePath}`);
+            console.error(`   ❌ Full path: gs://${bucketName}/${storagePath}`);
             throw new Error(`File not found: ${storagePath}`);
         }
 
+        console.log(`   ✅ File exists, downloading...`);
         const [buffer] = await file.download();
+        console.log(`   ✅ Downloaded ${buffer.length} bytes`);
         return buffer;
     } catch (error) {
-        console.error(`Error downloading file from ${storagePath}:`, error);
+        console.error(`❌ Error downloading file from ${storagePath}:`, error);
+        console.error(`   Error message: ${error.message}`);
+        console.error(`   Error code: ${error.code || 'N/A'}`);
         throw new Error(`Failed to download file: ${error.message}`);
     }
 }
@@ -279,11 +312,33 @@ async function downloadFile(storagePath) {
 async function fileExists(storagePath) {
     try {
         const bucket = getStorageBucket();
+        const bucketName = bucket.name;
+        console.log(`   🔍 fileExists() checking:`);
+        console.log(`      Bucket: ${bucketName}`);
+        console.log(`      Path: ${storagePath}`);
+        console.log(`      Full path: gs://${bucketName}/${storagePath}`);
+        
         const file = bucket.file(storagePath);
         const [exists] = await file.exists();
+        
+        console.log(`      Result: ${exists ? '✅ EXISTS' : '❌ NOT FOUND'}`);
+        
+        // If file doesn't exist, try to get more info
+        if (!exists) {
+            try {
+                // Try to get metadata to see if we get a different error
+                await file.getMetadata();
+            } catch (metaError) {
+                console.log(`      Metadata error: ${metaError.message}`);
+                console.log(`      Error code: ${metaError.code || 'N/A'}`);
+            }
+        }
+        
         return exists;
     } catch (error) {
-        console.error(`Error checking file existence: ${storagePath}:`, error);
+        console.error(`   ❌ Error checking file existence: ${storagePath}:`, error);
+        console.error(`      Error message: ${error.message}`);
+        console.error(`      Error code: ${error.code || 'N/A'}`);
         return false;
     }
 }
@@ -533,8 +588,10 @@ async function getPdfMetadata(pdfId) {
         });
 
         // Return normalized structure with storagePath and fileName at top level for compatibility
+        // ✅ ALSO include originalPdf object for direct access
         return {
             id: pdfDoc.id,
+            originalPdf: originalPdf, // Include full originalPdf object
             ...pdfData,
             // Ensure storagePath and fileName are at top level for backward compatibility
             storagePath: storagePath,

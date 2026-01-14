@@ -42,12 +42,16 @@ const {
  * @returns {Promise<Object>} Generated PDF URL and metadata
  */
 async function processSchoolPdf(schoolId, pdfId, options = {}) {
+    console.log(`\n🔵 processSchoolPdf() called for school: ${schoolId}, PDF: ${pdfId}`);
     try {
         // 1. Get school data from Firestore
+        console.log(`   Step 1: Getting school data for ${schoolId}...`);
         const schoolData = await getSchoolData(schoolId);
         const schoolName = schoolData.schoolName || 'School';
+        console.log(`   ✅ School data retrieved: ${schoolName}`);
 
         // 2. Get plan data to check useSchoolLogoForPdf flag
+        console.log(`   Step 2: Getting plan data...`);
         const planId = schoolData.currentPlan ? schoolData.currentPlan.planId : null;
         let useSchoolLogoForPdf = false;
 
@@ -55,13 +59,17 @@ async function processSchoolPdf(schoolId, pdfId, options = {}) {
             try {
                 const planData = await getPlanData(planId);
                 useSchoolLogoForPdf = planData.useSchoolLogoForPdf || false;
+                console.log(`   ✅ Plan data retrieved: ${planId}, useSchoolLogoForPdf: ${useSchoolLogoForPdf}`);
             } catch (error) {
-                console.warn(`Could not fetch plan data for ${planId}, using default:`, error.message);
+                console.warn(`   ⚠️ Could not fetch plan data for ${planId}, using default:`, error.message);
             }
+        } else {
+            console.log(`   ℹ️ No plan ID found for school ${schoolId}`);
         }
 
         // 3. Get PDF metadata from Firestore to find the ACTUAL storage path
         // ✅ STANDARDIZED NAMING: Extract baseFileName for consistent naming
+        console.log(`   Step 3: Getting PDF metadata for ${pdfId}...`);
         const { extractBaseFileName, getOriginalPdfPath, getSchoolPdfPath } = require('../utils/pdfNamingUtils');
         
         let pdfMetadata;
@@ -72,6 +80,7 @@ async function processSchoolPdf(schoolId, pdfId, options = {}) {
         try {
             // Get PDF metadata from Firestore - this contains the REAL storage path
             pdfMetadata = await getPdfMetadata(pdfId);
+            console.log(`   ✅ PDF metadata retrieved successfully`);
             console.log(`📄 PDF metadata retrieved:`, {
                 pdfId: pdfMetadata.id,
                 storagePath: pdfMetadata.storagePath,
@@ -93,9 +102,13 @@ async function processSchoolPdf(schoolId, pdfId, options = {}) {
             console.log(`✅ Base filename extracted: ${baseFileName}`);
 
             // FIX: Use storagePath from metadata (supports both new nested and old flat structure)
-            if (pdfMetadata.storagePath) {
+            // ✅ PRIORITIZE originalPdf.storagePath (most reliable)
+            if (pdfMetadata.originalPdf?.storagePath) {
+                originalPdfPath = pdfMetadata.originalPdf.storagePath;
+                console.log(`✅ Using originalPdf.storagePath: ${originalPdfPath}`);
+            } else if (pdfMetadata.storagePath) {
                 originalPdfPath = pdfMetadata.storagePath;
-                console.log(`✅ Using stored storagePath: ${originalPdfPath}`);
+                console.log(`✅ Using top-level storagePath: ${originalPdfPath}`);
             } else if (baseFileName) {
                 // Construct from baseFileName using standardized path
                 originalPdfPath = getOriginalPdfPath(baseFileName);
@@ -119,6 +132,55 @@ async function processSchoolPdf(schoolId, pdfId, options = {}) {
         } catch (error) {
             console.error(`❌ Could not fetch PDF metadata for ${pdfId}:`, error.message);
             throw new Error(`PDF metadata not found in Firestore for ${pdfId}. Please ensure the PDF was uploaded correctly.`);
+        }
+
+        // ✅ VERIFY FILE EXISTS BEFORE DOWNLOADING
+        const { fileExists } = require('./firebaseService');
+        console.log(`🔍 Verifying file exists at: ${originalPdfPath}`);
+        const fileExistsInStorage = await fileExists(originalPdfPath);
+        
+        if (!fileExistsInStorage) {
+            console.error(`❌ File does NOT exist in Storage: ${originalPdfPath}`);
+            console.error(`   PDF ID: ${pdfId}`);
+            console.error(`   School ID: ${schoolId}`);
+            console.error(`   PDF metadata structure:`, {
+                hasStoragePath: !!pdfMetadata.storagePath,
+                storagePath: pdfMetadata.storagePath,
+                hasOriginalPdf: !!pdfMetadata.originalPdf,
+                originalPdfStoragePath: pdfMetadata.originalPdf?.storagePath,
+                fileName: pdfMetadata.fileName,
+                originalFileName: pdfMetadata.originalFileName,
+            });
+            
+            // Try alternative paths as fallback
+            const alternativePaths = [];
+            if (pdfMetadata.originalPdf?.storagePath && pdfMetadata.originalPdf.storagePath !== originalPdfPath) {
+                alternativePaths.push(pdfMetadata.originalPdf.storagePath);
+            }
+            if (pdfMetadata.fileName && `pdf/original/${pdfMetadata.fileName}` !== originalPdfPath) {
+                alternativePaths.push(`pdf/original/${pdfMetadata.fileName}`);
+            }
+            
+            if (alternativePaths.length > 0) {
+                console.log(`🔍 Trying alternative paths...`);
+                for (const altPath of alternativePaths) {
+                    console.log(`   Checking: ${altPath}`);
+                    const altExists = await fileExists(altPath);
+                    if (altExists) {
+                        console.log(`   ✅ Found file at alternative path: ${altPath}`);
+                        originalPdfPath = altPath;
+                        break;
+                    }
+                }
+            }
+            
+            // If still not found, throw error
+            const finalCheck = await fileExists(originalPdfPath);
+            if (!finalCheck) {
+                throw new Error(`Original PDF not found at stored path: ${originalPdfPath}. File does not exist in Storage.`);
+            }
+        } else {
+            console.log(`✅ File verified in Storage: ${originalPdfPath}`);
         }
 
         // Download PDF using the EXACT path from Firestore
@@ -304,33 +366,84 @@ async function processSchoolPdf(schoolId, pdfId, options = {}) {
         await createSchoolFolder(schoolId);
 
         // 8. Upload processed PDF to school folder
-        // ✅ SIMPLE NAMING: Use pdfId for easy deletion
+        // ✅ STRICT NAMING: ALWAYS use pdf/schools/{schoolId}/{pdfId}.pdf
+        // NO timestamps, NO prefixes, NO mathlab_ naming
         // Format: pdf/schools/{schoolId}/{pdfId}.pdf
-        // This makes deletion straightforward since we can construct the path from pdfId
         const generatedPdfPath = `pdf/schools/${schoolId}/${pdfId}.pdf`;
-        const uploadResult = await uploadFile(
-            processedPdfBytes,
-            generatedPdfPath,
-            'application/pdf'
-        );
+        
+        // ✅ EXPLICIT LOGGING: Log before upload
+        console.log(`\n[SCHOOL PDF] ========================================`);
+        console.log(`[SCHOOL PDF] Uploading to: ${generatedPdfPath}`);
+        console.log(`[SCHOOL PDF] School ID: ${schoolId}`);
+        console.log(`[SCHOOL PDF] PDF ID: ${pdfId}`);
+        console.log(`[SCHOOL PDF] File size: ${processedPdfBytes.length} bytes`);
+        console.log(`[SCHOOL PDF] ========================================`);
+        
+        // Validate path format
+        if (!generatedPdfPath.startsWith(`pdf/schools/${schoolId}/`)) {
+            throw new Error(`Invalid storage path format: ${generatedPdfPath}. Expected: pdf/schools/${schoolId}/${pdfId}.pdf`);
+        }
+        if (!generatedPdfPath.endsWith(`/${pdfId}.pdf`)) {
+            throw new Error(`Invalid storage path format: ${generatedPdfPath}. Expected: pdf/schools/${schoolId}/${pdfId}.pdf`);
+        }
+        
+        // Upload the file
+        let uploadResult;
+        try {
+            uploadResult = await uploadFile(
+                processedPdfBytes,
+                generatedPdfPath,
+                'application/pdf'
+            );
+            
+            // ✅ VALIDATION: Verify upload succeeded
+            if (!uploadResult || !uploadResult.url) {
+                throw new Error(`Upload returned invalid result: missing URL`);
+            }
+            if (!uploadResult.path || uploadResult.path !== generatedPdfPath) {
+                throw new Error(`Upload path mismatch: expected ${generatedPdfPath}, got ${uploadResult.path}`);
+            }
+            
+            // ✅ VERIFICATION: Verify file exists in storage
+            const { fileExists } = require('./firebaseService');
+            const fileExistsInStorage = await fileExists(generatedPdfPath);
+            if (!fileExistsInStorage) {
+                throw new Error(`File upload reported success but file not found in storage: ${generatedPdfPath}`);
+            }
+            
+            console.log(`[SCHOOL PDF] ✅ File verified in storage: ${generatedPdfPath}`);
+        } catch (uploadError) {
+            console.error(`[SCHOOL PDF] ❌ Upload failed: ${uploadError.message}`);
+            console.error(`[SCHOOL PDF]    Path: ${generatedPdfPath}`);
+            console.error(`[SCHOOL PDF]    School: ${schoolId}, PDF: ${pdfId}`);
+            throw new Error(`Failed to upload school PDF to ${generatedPdfPath}: ${uploadError.message}`);
+        }
+        
         const generatedPdfUrl = uploadResult.url;
 
-        // Log for debugging
-        console.log(`✅ PDF uploaded successfully: ${generatedPdfPath}`);
-        console.log(`📎 Download URL: ${generatedPdfUrl}`);
-        console.log(`🔑 Token: ${uploadResult.token}`);
-        console.log(`📋 Base filename: ${baseFileName}`);
+        // ✅ EXPLICIT LOGGING: Log after successful upload
+        console.log(`[SCHOOL PDF] ✅ PDF uploaded successfully: ${generatedPdfPath}`);
+        console.log(`[SCHOOL PDF] 📎 Download URL: ${generatedPdfUrl}`);
+        console.log(`[SCHOOL PDF] 🔑 Token: ${uploadResult.token ? uploadResult.token.substring(0, 10) + '...' : 'N/A'}`);
+        console.log(`[SCHOOL PDF] 📋 Base filename: ${baseFileName}`);
+        console.log(`[SCHOOL PDF] ========================================\n`);
 
         // 9. Update school document with generated PDF reference
         // NOTE: We do NOT save school-specific metadata to the PDF document here.
-        // The Flutter app handles saving to the schoolPdfs array in the PDF document.
+        // The batch generator handles saving to the schoolPdfs array in the PDF document.
         // We only update the school's generatedPdfs array for backward compatibility.
-        await updateSchoolPdfReference(schoolId, pdfId, generatedPdfUrl);
+        try {
+            await updateSchoolPdfReference(schoolId, pdfId, generatedPdfUrl);
+            console.log(`[SCHOOL PDF] ✅ School document updated with PDF reference`);
+        } catch (updateError) {
+            console.error(`[SCHOOL PDF] ⚠️ Failed to update school document: ${updateError.message}`);
+            // Don't throw - the PDF was uploaded successfully, Firestore update is secondary
+        }
 
-        console.log(`📝 School PDF metadata should be saved by Flutter app to schoolPdfs array`);
-        console.log(`   School ID: ${schoolId}`);
-        console.log(`   PDF URL: ${generatedPdfUrl}`);
-        console.log(`   Storage Path: ${generatedPdfPath}`);
+        console.log(`[SCHOOL PDF] 📝 School PDF metadata will be saved by batch generator to schoolPdfs array`);
+        console.log(`[SCHOOL PDF]    School ID: ${schoolId}`);
+        console.log(`[SCHOOL PDF]    PDF URL: ${generatedPdfUrl}`);
+        console.log(`[SCHOOL PDF]    Storage Path: ${generatedPdfPath}`);
 
         return {
             success: true,
@@ -341,10 +454,18 @@ async function processSchoolPdf(schoolId, pdfId, options = {}) {
             baseFileName: baseFileName,
             useSchoolLogoForPdf: useSchoolLogoForPdf,
         };
-    } catch (error) {
-        console.error(`Error processing PDF for school ${schoolId}:`, error);
-        throw new Error(`Failed to process school PDF: ${error.message}`);
-    }
+        } catch (error) {
+            console.error(`\n[SCHOOL PDF] ❌❌❌ ERROR in processSchoolPdf() ❌❌❌`);
+            console.error(`[SCHOOL PDF]    School ID: ${schoolId}`);
+            console.error(`[SCHOOL PDF]    PDF ID: ${pdfId}`);
+            console.error(`[SCHOOL PDF]    Error Message: ${error.message}`);
+            console.error(`[SCHOOL PDF]    Error Stack: ${error.stack}`);
+            if (error.cause) {
+                console.error(`[SCHOOL PDF]    Error Cause: ${error.cause}`);
+            }
+            // ✅ PREVENT SILENT FAILURES: Always throw descriptive errors
+            throw new Error(`Failed to process school PDF for ${schoolId} (PDF: ${pdfId}): ${error.message}`);
+        }
 }
 
 /**

@@ -804,24 +804,59 @@ class FirestoreService {
     String? title,
     String? description,
   }) async {
-    try {
-      debugPrint('📤 Starting original PDF upload for schoolId: $schoolId');
-      debugPrint('📄 Original filename: $originalFileName');
+  try {
+    debugPrint('📤 Starting original PDF upload for schoolId: $schoolId');
+    debugPrint('📄 Original filename: $originalFileName');
 
-      // Generate standardized base filename: {timestamp}_{originalFilename}
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      
-      // Clean original filename (remove path components, ensure .pdf extension)
-      String cleanFileName = originalFileName.split('/').last;
-      if (!cleanFileName.toLowerCase().endsWith('.pdf')) {
-        cleanFileName = '$cleanFileName.pdf';
-      }
-      
-      final baseFileName = '${timestamp}_$cleanFileName';
-      final originalStoragePath = 'pdf/original/$baseFileName';
+    // Generate standardized base filename: {timestamp}_{originalFilename}
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    
+    // Clean original filename (remove path components, ensure .pdf extension)
+    String cleanFileName = originalFileName.split('/').last;
+    if (!cleanFileName.toLowerCase().endsWith('.pdf')) {
+      cleanFileName = '$cleanFileName.pdf';
+    }
+    
+    // **NEW: Sanitize filename - remove special characters**
+    // Replace spaces with underscores, remove parentheses and other problematic chars
+    cleanFileName = cleanFileName
+        .replaceAll(' ', '_')           // Replace spaces with underscores
+        .replaceAll('(', '')            // Remove opening parenthesis
+        .replaceAll(')', '')            // Remove closing parenthesis
+        .replaceAll('[', '')            // Remove brackets
+        .replaceAll(']', '')
+        .replaceAll('{', '')
+        .replaceAll('}', '')
+        .replaceAll('#', '')
+        .replaceAll('%', '')
+        .replaceAll('&', '')
+        .replaceAll('+', '')
+        .replaceAll('=', '')
+        .replaceAll('?', '')
+        .replaceAll(':', '')
+        .replaceAll(';', '')
+        .replaceAll('"', '')
+        .replaceAll("'", '')
+        .replaceAll('<', '')
+        .replaceAll('>', '')
+        .replaceAll('|', '')
+        .replaceAll('*', '')
+        .replaceAll('\\', '')
+        .replaceAll(',', '_')
+        .replaceAll('..', '.');        // Remove double dots
+    
+    // Remove multiple consecutive underscores
+    while (cleanFileName.contains('__')) {
+      cleanFileName = cleanFileName.replaceAll('__', '_');
+    }
+    
+    debugPrint('🧹 Sanitized filename: $cleanFileName');
+    
+    final baseFileName = '${timestamp}_$cleanFileName';
+    final originalStoragePath = 'pdf/original/$baseFileName';
 
-      debugPrint('📁 Storage path: $originalStoragePath');
-      debugPrint('📝 Base filename: $baseFileName');
+    debugPrint('📁 Storage path: $originalStoragePath');
+    debugPrint('📝 Base filename: $baseFileName');
 
       // Upload to Firebase Storage
       final ref = _storage.ref().child(originalStoragePath);
@@ -1050,107 +1085,98 @@ class FirestoreService {
 
   // Regenerate a PDF using Firebase Functions editPDF
   // Uses standardized naming and stores paths in Firestore
-  Future<Map<String, dynamic>?> regeneratePdf({
-    required String schoolId,
-    required String pdfId,
-    String? schoolName,
-    String? logoBase64,
-    String? pdfLogoBase64,
-  }) async {
-    try {
-      debugPrint('🔄 Regenerating PDF: pdfId=$pdfId, schoolId=$schoolId');
+ Future<Map<String, dynamic>?> regeneratePdf({
+  required String schoolId,
+  required String pdfId,
+  String? schoolName,
+  String? logoBase64,
+  String? pdfLogoBase64,
+}) async {
+  try {
+    debugPrint('🔄 Regenerating PDF: pdfId=$pdfId, schoolId=$schoolId');
 
-      // Get PDF document to get original PDF info
-      final pdfDoc = await _firestore.collection('pdfs').doc(pdfId).get();
-      if (!pdfDoc.exists) {
-        throw Exception('PDF document not found: $pdfId');
-      }
+    // Get PDF document to get original PDF info
+    final pdfDoc = await _firestore.collection('pdfs').doc(pdfId).get();
+    if (!pdfDoc.exists) {
+      throw Exception('PDF document not found: $pdfId');
+    }
 
-      final pdfData = pdfDoc.data();
-      if (pdfData == null) {
-        throw Exception('PDF document has no data: $pdfId');
-      }
+    final pdfData = pdfDoc.data();
+    if (pdfData == null) {
+      throw Exception('PDF document has no data: $pdfId');
+    }
 
-      debugPrint('📄 PDF data keys: ${pdfData.keys.toList()}');
+    debugPrint('📄 PDF data keys: ${pdfData.keys.toList()}');
 
-      // Try multiple ways to find original PDF path/URL
-      String? originalStoragePath;
-      String? originalUrl;
+    // Try multiple ways to find original PDF path/URL
+    String? originalStoragePath;
+    String? originalUrl;
 
-      // Method 1: Check originalPdf.storagePath (new structure)
-      final originalPdf = pdfData['originalPdf'] as Map<String, dynamic>?;
-      if (originalPdf != null) {
-        originalStoragePath = originalPdf['storagePath'] as String?;
-        originalUrl = originalPdf['url'] as String?;
-        debugPrint('📁 Found originalPdf.storagePath: $originalStoragePath');
-        debugPrint('🔗 Found originalPdf.url: $originalUrl');
-      }
+    // Method 1: Check originalPdf.storagePath (new structure)
+    final originalPdf = pdfData['originalPdf'] as Map<String, dynamic>?;
+    if (originalPdf != null) {
+      originalStoragePath = originalPdf['storagePath'] as String?;
+      originalUrl = originalPdf['url'] as String?;
+      debugPrint('📁 Found originalPdf.storagePath: $originalStoragePath');
+      debugPrint('🔗 Found originalPdf.url: $originalUrl');
+    }
 
-      // Method 2: Check top-level storagePath (old structure)
-      if (originalStoragePath == null) {
-        originalStoragePath = pdfData['storagePath']?.toString();
-        debugPrint('📁 Found top-level storagePath: $originalStoragePath');
-      }
+    // Method 2: Check top-level storagePath (old structure)
+    if (originalStoragePath == null) {
+      originalStoragePath = pdfData['storagePath']?.toString();
+      debugPrint('📁 Found top-level storagePath: $originalStoragePath');
+    }
 
-      // Method 3: Check mathlabPdf.storagePath (if original not found)
-      if (originalStoragePath == null) {
-        final mathlabPdf = pdfData['mathlabPdf'] as Map<String, dynamic>?;
-        originalStoragePath = mathlabPdf?['storagePath'] as String?;
-        originalUrl = mathlabPdf?['url'] as String?;
-        debugPrint('📁 Found mathlabPdf.storagePath: $originalStoragePath');
-        debugPrint('🔗 Found mathlabPdf.url: $originalUrl');
-      }
+    // Method 3: Check mathlabPdf.storagePath (if original not found)
+    if (originalStoragePath == null) {
+      final mathlabPdf = pdfData['mathlabPdf'] as Map<String, dynamic>?;
+      originalStoragePath = mathlabPdf?['storagePath'] as String?;
+      originalUrl = mathlabPdf?['url'] as String?;
+      debugPrint('📁 Found mathlabPdf.storagePath: $originalStoragePath');
+      debugPrint('🔗 Found mathlabPdf.url: $originalUrl');
+    }
 
-      // Method 4: Check schoolPdfPaths (if original not found)
-      if (originalStoragePath == null) {
-        final schoolPdfPaths = pdfData['schoolPdfPaths'] as Map<String, dynamic>?;
-        final schoolPdf = schoolPdfPaths?[schoolId] as Map<String, dynamic>?;
-        originalStoragePath = schoolPdf?['storagePath'] as String?;
-        originalUrl = schoolPdf?['url'] as String?;
-        debugPrint('📁 Found schoolPdfPaths[$schoolId].storagePath: $originalStoragePath');
-        debugPrint('🔗 Found schoolPdfPaths[$schoolId].url: $originalUrl');
-      }
+    // Method 4: Check schoolPdfPaths (if original not found)
+    if (originalStoragePath == null) {
+      final schoolPdfPaths = pdfData['schoolPdfPaths'] as Map<String, dynamic>?;
+      final schoolPdf = schoolPdfPaths?[schoolId] as Map<String, dynamic>?;
+      originalStoragePath = schoolPdf?['storagePath'] as String?;
+      originalUrl = schoolPdf?['url'] as String?;
+      debugPrint('📁 Found schoolPdfPaths[$schoolId].storagePath: $originalStoragePath');
+      debugPrint('🔗 Found schoolPdfPaths[$schoolId].url: $originalUrl');
+    }
 
-      // Method 5: Try to get from legacy paths (for old PDFs)
-      if (originalStoragePath == null && originalUrl == null) {
-        debugPrint('⚠️ No original PDF found in metadata, trying legacy paths');
+    if (originalStoragePath == null && originalUrl == null) {
+      throw Exception(
+        'Original PDF path or URL not found in metadata. Cannot regenerate PDF without source file.',
+      );
+    }
+
+    // **CRITICAL: Verify file exists before calling Firebase Function**
+    if (originalStoragePath != null) {
+      final fileExists = await verifyPdfFileExists(originalStoragePath);
+      if (!fileExists) {
+        // Mark PDF as having missing original file
+        await _firestore.collection('pdfs').doc(pdfId).update({
+          'status': 'original_missing',
+          'error': 'Original PDF file not found in storage',
+          'missingPath': originalStoragePath,
+          'lastChecked': FieldValue.serverTimestamp(),
+        });
         
-        // Try school folder first
-        final legacySchoolPath = 'pdf/schools/$schoolId/$pdfId.pdf';
-        try {
-          final ref = _storage.ref().child(legacySchoolPath);
-          await ref.getMetadata();
-          originalStoragePath = legacySchoolPath;
-          debugPrint('✅ Found PDF in legacy school path: $legacySchoolPath');
-        } catch (e) {
-          debugPrint('⚠️ Legacy school path not found: $legacySchoolPath');
-        }
-
-        // Try mathlab folder
-        if (originalStoragePath == null) {
-          final legacyMathlabPath = 'pdf/mathlab_institute/$pdfId.pdf';
-          try {
-            final ref = _storage.ref().child(legacyMathlabPath);
-            await ref.getMetadata();
-            originalStoragePath = legacyMathlabPath;
-            debugPrint('✅ Found PDF in legacy mathlab path: $legacyMathlabPath');
-          } catch (e) {
-            debugPrint('⚠️ Legacy mathlab path not found: $legacyMathlabPath');
-          }
-        }
-      }
-
-      if (originalStoragePath == null && originalUrl == null) {
         throw Exception(
-          'Original PDF path or URL not found. PDF document structure: ${pdfData.keys.toList()}',
+          'MISSING_FILE: Original PDF file not found at path: $originalStoragePath',
         );
       }
+      debugPrint('✅ Original file verified to exist: $originalStoragePath');
+    }
 
-      // Get school data for name and logo
-      final school = await getSchool(schoolId);
-      final finalSchoolName = schoolName ?? school?.branding.schoolName ?? '';
-      final finalLogoBase64 = logoBase64 ?? pdfLogoBase64;
+    // Rest of your existing code...
+    final school = await getSchool(schoolId);
+    final finalSchoolName = schoolName ?? school?.branding.schoolName ?? '';
+    final finalLogoBase64 = logoBase64 ?? pdfLogoBase64;
 
+    
       // Get PDF logo if not provided
       String? finalPdfLogoBase64 = finalLogoBase64;
       if (finalPdfLogoBase64 == null && school != null) {
@@ -1521,6 +1547,8 @@ class FirestoreService {
     }
   }
 
+
+
   // List all PDF files in the school's storage folder
   // Path format: pdf/schools/{schoolId}/
   Future<List<Map<String, dynamic>>> listPdfsFromStorage(
@@ -1593,4 +1621,25 @@ class FirestoreService {
       return [];
     }
   }
+
+
+
+
+
+//cloud functions
+// Add this helper method to FirestoreService class
+Future<bool> verifyPdfFileExists(String storagePath) async {
+  try {
+    final ref = _storage.ref().child(storagePath);
+    await ref.getMetadata(); // This will throw if file doesn't exist
+    debugPrint('✅ File exists at path: $storagePath');
+    return true;
+  } catch (e) {
+    debugPrint('❌ File not found at path: $storagePath');
+    debugPrint('   Error: $e');
+    return false;
+  }
+}
+
+
 }

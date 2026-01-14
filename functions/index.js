@@ -6,10 +6,28 @@
  */
 
 const admin = require("firebase-admin");
-const functions = require("firebase-functions");
+// Use v1 API to keep functions as 1st Gen (required for existing deployments)
+const functions = require("firebase-functions/v1");
 
 // Lazy load email handler (only loads when email functions are called)
-const emailHandler = require("./emailHandler");
+// ✅ FIX: Don't require at top level to avoid SMTP initialization errors
+// const emailHandler = require("./emailHandler");
+let emailHandler = null;
+function getEmailHandler() {
+    if (!emailHandler) {
+        try {
+            emailHandler = require("./emailHandler");
+        } catch (error) {
+            console.error("⚠️ Failed to load emailHandler:", error.message);
+            // Return a stub handler that does nothing
+            return {
+                handleSchoolCreated: async () => ({ success: false, error: "Email handler not available" }),
+                handleResendEmail: async () => ({ success: false, error: "Email handler not available" }),
+            };
+        }
+    }
+    return emailHandler;
+}
 
 // === GEN2 FIX === Initialize Firebase Admin only if not already initialized
 if (admin.apps.length === 0) {
@@ -17,7 +35,8 @@ if (admin.apps.length === 0) {
   // Application Default Credentials (ADC) which automatically uses
   // the Cloud Functions service account
   const projectId = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
-  const storageBucket = `${projectId}.appspot.com`;
+  // ✅ FIX: Use firebasestorage.app (newer format, matches Flutter uploads)
+  const storageBucket = `${projectId}.firebasestorage.app`;
   
   admin.initializeApp({
     // Explicitly set project ID to ensure correct project
@@ -37,7 +56,8 @@ if (admin.apps.length === 0) {
 exports.onSchoolCreated = functions.firestore
     .document("schools/{schoolId}")
     .onCreate(async (snap, context) => {
-      return emailHandler.handleSchoolCreated(snap, context);
+      const handler = getEmailHandler();
+      return handler.handleSchoolCreated(snap, context);
     });
 
 /**
@@ -45,14 +65,10 @@ exports.onSchoolCreated = functions.firestore
  * Can be called from the Flutter app to manually resend emails
  * Note: This function needs IAM permissions set via gcloud or Firebase Console
  */
-exports.resendSchoolWelcomeEmail = functions
-    .runWith({
-      timeoutSeconds: 540,
-      memory: "2GB",
-    })
-    .https
+exports.resendSchoolWelcomeEmail = functions.https
     .onCall(async (data, context) => {
-      return emailHandler.handleResendEmail(data, context);
+      const handler = getEmailHandler();
+      return handler.handleResendEmail(data, context);
     });
 
 /**
@@ -62,12 +78,7 @@ exports.resendSchoolWelcomeEmail = functions
  *   - { uid: "user-uid-here" }
  *   - { email: "user@example.com" }
  */
-exports.deleteAuthUser = functions
-    .runWith({
-      timeoutSeconds: 60,
-      memory: "256MB",
-    })
-    .https
+exports.deleteAuthUser = functions.https
     .onCall(async (data, context) => {
       const uid = data.uid;
       const email = data.email;
@@ -154,12 +165,7 @@ const {
     StandardFonts
 } = require('pdf-lib');
 
-exports.editPDF = functions
-    .runWith({
-        timeoutSeconds: 540,
-        memory: '1GB',
-    })
-    .https
+exports.editPDF = functions.https
     .onCall(async (data, context) => {
     try {
         console.log('🔄 editPDF function called');
@@ -210,7 +216,8 @@ exports.editPDF = functions
         // Get Firebase Storage bucket
         // Use the bucket from initialization, or explicitly specify it
         const projectId = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
-        const bucketName = `${projectId}.appspot.com`;
+        // ✅ FIX: Use firebasestorage.app (newer format, matches Flutter uploads)
+        const bucketName = `${projectId}.firebasestorage.app`;
         const bucket = admin.storage().bucket(bucketName);
         console.log(`📦 Using Storage Bucket: ${bucketName}`);
 
@@ -221,18 +228,62 @@ exports.editPDF = functions
             if (pdfStoragePath) {
                 // Use storage path directly
                 console.log(`📁 Using storage path: ${pdfStoragePath}`);
-                const file = bucket.file(pdfStoragePath);
+
+                // ✅ FIX: Normalize path BEFORE using it
+        const normalizedPath = pdfStoragePath.replace(/^\/+|\/+$/g, '');
+        console.log(`✅ Normalized path: ${normalizedPath}`);
+
+                const file = bucket.file(normalizedPath);
                 console.log(`📥 Downloading file from storage...`);
                 
                 // Check if file exists first
                 const [exists] = await file.exists();
                 if (!exists) {
-                    throw new Error(`PDF file not found at path: ${pdfStoragePath}`);
+                    console.log(`⚠️ File not found at: ${normalizedPath}`);
+                    console.log(`🔄 Trying URL-encoded path...`);
+                    
+                    // Encode special characters in filename
+                    const pathParts = normalizedPath.split('/');
+                    const fileName = pathParts[pathParts.length - 1];
+                    const encodedFileName = encodeURIComponent(fileName);
+                    const encodedPath = pathParts.slice(0, -1).join('/') + '/' + encodedFileName;
+                    
+                    console.log(`📁 Encoded path: ${encodedPath}`);
+                    const encodedFile = bucket.file(encodedPath);
+                    const [encodedExists] = await encodedFile.exists();
+
+                    if (!encodedExists) {
+                        // Try decoding the path (in case it's already encoded)
+                        console.log(`⚠️ Encoded file not found, trying decoded path...`);
+                        const decodedPath = decodeURIComponent(normalizedPath);
+                        console.log(`📁 Decoded path: ${decodedPath}`);
+                        const decodedFile = bucket.file(decodedPath);
+                        const [decodedExists] = await decodedFile.exists();
+                        
+                        if (!decodedExists) {
+                            throw new Error(`PDF file not found at any of these paths:\n- ${normalizedPath}\n- ${encodedPath}\n- ${decodedPath}`);
+                        }
+                        
+                        // Use decoded path
+                        const [fileBuffer] = await decodedFile.download();
+                        pdfBytes = fileBuffer;
+                        console.log(`✅ Downloaded ${pdfBytes.length} bytes using decoded path`);
+                    }
+                    else {
+                        // Use encoded path
+                        const [fileBuffer] = await encodedFile.download();
+                        pdfBytes = fileBuffer;
+                        console.log(`✅ Downloaded ${pdfBytes.length} bytes using encoded path`);
+                    }
+                }
+                else {
+                    // Original path works
+                    const [fileBuffer] = await file.download();
+                    pdfBytes = fileBuffer;
+                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage`);
                 }
                 
-                const [fileBuffer] = await file.download();
-                pdfBytes = fileBuffer;
-                console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage`);
+               
             } else if (pdfUrl) {
                 // Extract path from URL or download from URL
                 console.log(`📥 Extracting path from URL or downloading...`);
@@ -743,12 +794,7 @@ try {
 } catch (error) {
   console.error("Error loading API function:", error);
   // Export a minimal function as fallback (Gen 1 to match other functions)
-  exports.api = functions
-      .runWith({
-        timeoutSeconds: 540,
-        memory: "2GB",
-      })
-      .https
+  exports.api = functions.https
       .onRequest((req, res) => {
         res.status(500).json({
           error: "API function failed to initialize",
@@ -759,13 +805,72 @@ try {
 
 // === BATCH PDF GENERATOR ===
 // Internal function-based batch PDF generation (NO HTTP calls)
+// Uses Firestore onCreate trigger for reliable batch generation
 try {
   const batchPdfGenerator = require("./batchPdfGenerator");
-  exports.onPdfUploaded = batchPdfGenerator.onPdfUploaded;
+  exports.onPdfUploaded = batchPdfGenerator.onPdfUploaded; // Firestore onCreate trigger
   exports.generateBatchPdfs = batchPdfGenerator.generateBatchPdfs;
   console.log("✅ Batch PDF generator functions exported successfully");
 } catch (error) {
   console.error("Error loading batch PDF generator:", error);
 }
+
+// === STORAGE TRIGGER FOR PDF PROCESSING (OPTIONAL - Logging/Validation Only) ===
+// This trigger is kept for logging and validation purposes only
+// Batch generation is handled by Firestore onCreate trigger
+try {
+  const pdfStorageTrigger = require("./pdfStorageTrigger");
+  exports.onOriginalPdfUploaded = pdfStorageTrigger.onOriginalPdfUploaded;
+  console.log("✅ PDF Storage trigger (logging/validation) exported successfully");
+} catch (error) {
+  console.error("❌ Error loading PDF Storage trigger:", error);
+}
+
+// === TEST FUNCTION (for debugging) ===
+// Simple test to verify callable functions work
+exports.testCallable = functions.https.onCall(async (data, context) => {
+  console.log("🧪 testCallable invoked");
+  console.log("   Data:", JSON.stringify(data));
+  return {
+    success: true,
+    message: "Callable function is working",
+    timestamp: new Date().toISOString(),
+    data: data,
+  };
+});
+
+// === SIMPLIFIED BATCH PDF GENERATOR (for testing) ===
+// This is a minimal version to test if the function can be called
+exports.generateBatchPdfsSimple = functions.https
+    .onCall(async (data, context) => {
+        console.log("🔵 generateBatchPdfsSimple invoked");
+        console.log("   Data:", JSON.stringify(data));
+        
+        try {
+            const { pdfId } = data || {};
+            if (!pdfId) {
+                throw new functions.https.HttpsError(
+                    'invalid-argument',
+                    'pdfId is required'
+                );
+            }
+            
+            // Just return success for now - we'll add actual logic once this works
+            return {
+                success: true,
+                message: "Function is callable and working",
+                pdfId: pdfId,
+            };
+        } catch (error) {
+            console.error("❌ Error in generateBatchPdfsSimple:", error);
+            if (error instanceof functions.https.HttpsError) {
+                throw error;
+            }
+            throw new functions.https.HttpsError(
+                'internal',
+                `Error: ${error.message}`
+            );
+        }
+    });
 
 // === NEW CODE END ===

@@ -250,8 +250,9 @@ class _SettingsPageState extends State<SettingsPage> {
       final schoolName = widget.themeService.schoolName;
 
       // Regenerate each PDF
-      int successCount = 0;
-      int failCount = 0;
+int successCount = 0;
+int failCount = 0;
+int skippedCount = 0;
 
       for (int i = 0; i < pdfs.length; i++) {
         if (!mounted) {
@@ -261,6 +262,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
         final pdfDoc = pdfs[i];
         final pdfId = pdfDoc.id;
+        final pdfTitle = (pdfDoc.data() as Map<String, dynamic>)['title'] ?? pdfId;
+
         try {
           await widget.firestoreService.regeneratePdf(
             schoolId: widget.schoolId,
@@ -280,22 +283,73 @@ class _SettingsPageState extends State<SettingsPage> {
             '✅ PDF $pdfId regenerated successfully (${i + 1}/${pdfs.length})',
           );
         } catch (e) {
-          failCount++;
-          debugPrint('❌ Error regenerating PDF $pdfId: $e');
+          final errorString = e.toString();
+    
+    // Check if error is due to missing original file
+    if (errorString.contains('MISSING_FILE') || 
+        errorString.contains('Original PDF file not found') ||
+        errorString.contains('PDF file not found at path')) {
+      skippedCount++;
+      debugPrint('⚠️ Skipping PDF $pdfTitle - original file missing');
+      debugPrint('   Error: $e');
+    } else {
+      failCount++;
+      debugPrint('❌ Error regenerating PDF $pdfTitle: $e');
+    }
         }
       }
 
       // Show completion message
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'PDF regeneration complete: $successCount succeeded, $failCount failed',
-            ),
-            backgroundColor: failCount == 0 ? Colors.green : Colors.orange,
-            duration: const Duration(seconds: 3),
-          ),
-        );
+       
+  String message = 'PDF regeneration complete:\n';
+  message += '✅ $successCount succeeded';
+  
+  if (skippedCount > 0) {
+    message += '\n⚠️ $skippedCount skipped (original files missing)';
+  }
+  
+  if (failCount > 0) {
+    message += '\n❌ $failCount failed';
+  }
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(message),
+      backgroundColor: failCount == 0 
+          ? (skippedCount > 0 ? Colors.orange : Colors.green)
+          : Colors.red,
+      duration: Duration(seconds: skippedCount > 0 || failCount > 0 ? 5 : 3),
+      action: skippedCount > 0
+          ? SnackBarAction(
+              label: 'Details',
+              textColor: Colors.white,
+              onPressed: () {
+                // Show dialog with details about skipped files
+                showDialog(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('Regeneration Summary'),
+                    content: Text(
+                      'Some PDFs were skipped because their original files '
+                      'are missing from storage.\n\n'
+                      'These PDFs have been marked with status "original_missing" '
+                      'in the database.\n\n'
+                      'You may need to re-upload these PDFs or delete them.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('OK'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            )
+          : null,
+    ),
+  );
       }
 
       debugPrint(

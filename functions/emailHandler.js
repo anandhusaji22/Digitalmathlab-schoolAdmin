@@ -6,7 +6,8 @@
 
 const admin = require("firebase-admin");
 const nodemailer = require("nodemailer");
-const functions = require("firebase-functions");
+// Use v1 API to keep functions as 1st Gen (required for existing deployments)
+const functions = require("firebase-functions/v1");
 
 // Email configuration (Gen 2 uses environment variables, NOT functions.config())
 const SENDER_EMAIL = process.env.SENDER_EMAIL || "info@mathlabinstitute.com";
@@ -30,11 +31,17 @@ const transporter = nodemailer.createTransport({
   socketTimeout: 10000,
 });
 
-// Verify connection (async, doesn't block)
+// Verify connection (async, doesn't block, and doesn't throw)
+// ✅ FIX: Wrap in try-catch and make it completely non-blocking
 transporter.verify().then(() => {
   console.log("✅ SMTP Server ready");
 }).catch((err) => {
   console.error("❌ SMTP Error:", err.message);
+  // Don't throw - just log the error so it doesn't break other functions
+  // Email sending will fail gracefully when attempted
+}).catch(() => {
+  // Double catch to ensure no unhandled promise rejection
+  console.warn("⚠️ SMTP verification failed silently");
 });
 
 /**
