@@ -171,10 +171,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
 
   // Regenerate all PDFs using Firebase Functions with new logo/name
-  Future<void> _regenerateAllPdfsWithFirebaseFunctions(
+  Future<String?> _regenerateAllPdfsWithFirebaseFunctions(
     Uint8List? logoBytes,
   ) async {
-    if (widget.schoolId.isEmpty) return;
+    if (widget.schoolId.isEmpty) return null;
 
     try {
       // Get all PDFs for this school from Firestore
@@ -233,7 +233,7 @@ class _SettingsPageState extends State<SettingsPage> {
         debugPrint(
           'ℹ️ No PDFs found for school ${widget.schoolId} to regenerate',
         );
-        return;
+        return 'No PDFs found to regenerate';
       }
 
       debugPrint(
@@ -299,72 +299,27 @@ int skippedCount = 0;
         }
       }
 
-      // Show completion message
-      if (mounted) {
-       
-  String message = 'PDF regeneration complete:\n';
-  message += '✅ $successCount succeeded';
-  
-  if (skippedCount > 0) {
-    message += '\n⚠️ $skippedCount skipped (original files missing)';
-  }
-  
-  if (failCount > 0) {
-    message += '\n❌ $failCount failed';
-  }
-
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(message),
-      backgroundColor: failCount == 0 
-          ? (skippedCount > 0 ? Colors.orange : Colors.green)
-          : Colors.red,
-      duration: Duration(seconds: skippedCount > 0 || failCount > 0 ? 5 : 3),
-      action: skippedCount > 0
-          ? SnackBarAction(
-              label: 'Details',
-              textColor: Colors.white,
-              onPressed: () {
-                // Show dialog with details about skipped files
-                showDialog(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    title: const Text('Regeneration Summary'),
-                    content: Text(
-                      'Some PDFs were skipped because their original files '
-                      'are missing from storage.\n\n'
-                      'These PDFs have been marked with status "original_missing" '
-                      'in the database.\n\n'
-                      'You may need to re-upload these PDFs or delete them.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('OK'),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            )
-          : null,
-    ),
-  );
+      // Build completion message
+      String message = 'PDF regeneration complete:\n';
+      message += '✅ $successCount succeeded';
+      
+      if (skippedCount > 0) {
+        message += '\n⚠️ $skippedCount skipped (original files missing)';
+      }
+      
+      if (failCount > 0) {
+        message += '\n❌ $failCount failed';
       }
 
       debugPrint(
         '✅ PDF regeneration complete: $successCount succeeded, $failCount failed',
       );
+      
+      // Return the message instead of showing it directly
+      return message;
     } catch (e) {
       debugPrint('❌ Error regenerating PDFs: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error regenerating PDFs: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      return 'Error regenerating PDFs: $e';
     }
   }
 
@@ -412,6 +367,7 @@ int skippedCount = 0;
         );
 
         // Regenerate all PDFs with new school name
+        String? pdfRegenMessage;
         if (widget.schoolId.isNotEmpty) {
           try {
             // Get current logo if available
@@ -432,9 +388,11 @@ int skippedCount = 0;
             } catch (e) {
               debugPrint('Error getting logo bytes: $e');
             }
-            await _regenerateAllPdfsWithFirebaseFunctions(logoBytes);
+            // Regenerate PDFs and capture the result message
+            pdfRegenMessage = await _regenerateAllPdfsWithFirebaseFunctions(logoBytes);
           } catch (e) {
             debugPrint('Warning: Failed to regenerate PDFs: $e');
+            pdfRegenMessage = 'PDF regeneration failed: $e';
             // Don't fail the whole operation if regeneration fails
           }
         }
@@ -444,10 +402,23 @@ int skippedCount = 0;
         Navigator.of(context).pop();
 
         if (!mounted) return;
+        
+        // Show combined message: school name + PDF regeneration status
+        String message = 'School name updated successfully';
+        Color bgColor = Colors.green;
+        if (pdfRegenMessage != null && pdfRegenMessage.isNotEmpty) {
+          message += '\n\n$pdfRegenMessage';
+          // If PDF regeneration had failures, use orange/red background
+          if (pdfRegenMessage.contains('failed') || pdfRegenMessage.contains('❌')) {
+            bgColor = Colors.orange;
+          }
+        }
+        
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('School name updated successfully'),
-            backgroundColor: Colors.green,
+          SnackBar(
+            content: Text(message),
+            backgroundColor: bgColor,
+            duration: const Duration(seconds: 5),
           ),
         );
       } catch (e) {

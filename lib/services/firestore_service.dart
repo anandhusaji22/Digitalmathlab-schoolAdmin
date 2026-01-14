@@ -1212,7 +1212,8 @@ class FirestoreService {
       final callable = functions.httpsCallable('editPDF');
 
       // Prepare function parameters
-      // Prefer storagePath over URL as it's more reliable
+      // ✅ FIX: Pass BOTH pdfStoragePath AND pdfUrl for maximum reliability
+      // Function will try URL first (most reliable), then fallback to bucket access
       final Map<String, dynamic> functionParams = {
         'schoolId': schoolId,
         'schoolName': finalSchoolName,
@@ -1224,13 +1225,20 @@ class FirestoreService {
         'watermarkOpacity': 0.3,
       };
 
-      // Add PDF source (prefer storagePath)
+      // Add PDF source - pass BOTH if available for fallback support
       if (originalStoragePath != null) {
         functionParams['pdfStoragePath'] = originalStoragePath;
         debugPrint('📤 Using pdfStoragePath: $originalStoragePath');
-      } else if (originalUrl != null) {
+      }
+      if (originalUrl != null) {
         functionParams['pdfUrl'] = originalUrl;
         debugPrint('📤 Using pdfUrl: $originalUrl');
+      }
+      
+      // Ensure at least one is provided
+      if (!functionParams.containsKey('pdfStoragePath') && 
+          !functionParams.containsKey('pdfUrl')) {
+        throw Exception('Cannot regenerate PDF: No storage path or URL available');
       }
 
       // Add optional fields

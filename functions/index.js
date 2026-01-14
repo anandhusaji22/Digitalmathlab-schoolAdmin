@@ -35,7 +35,7 @@ if (admin.apps.length === 0) {
   // Application Default Credentials (ADC) which automatically uses
   // the Cloud Functions service account
   const projectId = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
-  // ✅ FIX: Use firebasestorage.app (newer format, matches Flutter uploads)
+  // ✅ FIX: Use .firebasestorage.app (actual bucket name in Firebase)
   const storageBucket = `${projectId}.firebasestorage.app`;
   
   admin.initializeApp({
@@ -214,9 +214,8 @@ exports.editPDF = functions.https
         }
 
         // Get Firebase Storage bucket
-        // Use the bucket from initialization, or explicitly specify it
+        // ✅ FIX: Use .firebasestorage.app (actual bucket name in Firebase)
         const projectId = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
-        // ✅ FIX: Use firebasestorage.app (newer format, matches Flutter uploads)
         const bucketName = `${projectId}.firebasestorage.app`;
         const bucket = admin.storage().bucket(bucketName);
         console.log(`📦 Using Storage Bucket: ${bucketName}`);
@@ -224,14 +223,53 @@ exports.editPDF = functions.https
         // Download PDF from Firebase Storage
         let pdfBytes;
         console.log(`📥 Downloading PDF: pdfStoragePath=${pdfStoragePath}, pdfUrl=${pdfUrl}`);
-        try {
-            if (pdfStoragePath) {
+        
+        // ✅ FIX: If URL is available, prefer URL download (more reliable)
+        // URL download is more reliable than bucket access when file exists
+        if (pdfUrl) {
+            console.log(`📥 Using URL download (most reliable method)...`);
+            const https = require('https');
+            const http = require('http');
+            const url = require('url');
+            const parsedUrl = url.parse(pdfUrl);
+            const client = parsedUrl.protocol === 'https:' ? https : http;
+            
+            try {
+                pdfBytes = await new Promise((resolve, reject) => {
+                    const request = client.get(pdfUrl, (response) => {
+                        if (response.statusCode !== 200) {
+                            reject(new Error(`Failed to download from URL: ${response.statusCode}`));
+                            return;
+                        }
+                        const chunks = [];
+                        response.on('data', (chunk) => chunks.push(chunk));
+                        response.on('end', () => resolve(Buffer.concat(chunks)));
+                        response.on('error', reject);
+                    });
+                    request.on('error', reject);
+                });
+                console.log(`✅ Downloaded ${pdfBytes.length} bytes from URL`);
+            } catch (urlError) {
+                console.log(`⚠️ URL download failed: ${urlError.message}`);
+                // Fallback to bucket access if URL fails
+                if (pdfStoragePath) {
+                    console.log(`🔄 Falling back to bucket access...`);
+                    // Continue to bucket access below
+                } else {
+                    throw new Error(`URL download failed and no storage path provided: ${urlError.message}`);
+                }
+            }
+        }
+        
+        // If URL download wasn't used or failed, try bucket access
+        if (!pdfBytes && pdfStoragePath) {
+            try {
                 // Use storage path directly
                 console.log(`📁 Using storage path: ${pdfStoragePath}`);
 
                 // ✅ FIX: Normalize path BEFORE using it
-        const normalizedPath = pdfStoragePath.replace(/^\/+|\/+$/g, '');
-        console.log(`✅ Normalized path: ${normalizedPath}`);
+                const normalizedPath = pdfStoragePath.replace(/^\/+|\/+$/g, '');
+                console.log(`✅ Normalized path: ${normalizedPath}`);
 
                 const file = bucket.file(normalizedPath);
                 console.log(`📥 Downloading file from storage...`);
@@ -261,13 +299,42 @@ exports.editPDF = functions.https
                         const [decodedExists] = await decodedFile.exists();
                         
                         if (!decodedExists) {
-                            throw new Error(`PDF file not found at any of these paths:\n- ${normalizedPath}\n- ${encodedPath}\n- ${decodedPath}`);
+                            // Last resort: try downloading from URL if available
+                            if (pdfUrl) {
+                                console.log(`⚠️ All bucket paths failed, trying direct URL download...`);
+                                try {
+                                    const https = require('https');
+                                    const http = require('http');
+                                    const url = require('url');
+                                    const parsedUrl = url.parse(pdfUrl);
+                                    const client = parsedUrl.protocol === 'https:' ? https : http;
+                                    
+                                    pdfBytes = await new Promise((resolve, reject) => {
+                                        const request = client.get(pdfUrl, (response) => {
+                                            if (response.statusCode !== 200) {
+                                                reject(new Error(`Failed to download from URL: ${response.statusCode}`));
+                                                return;
+                                            }
+                                            const chunks = [];
+                                            response.on('data', (chunk) => chunks.push(chunk));
+                                            response.on('end', () => resolve(Buffer.concat(chunks)));
+                                            response.on('error', reject);
+                                        });
+                                        request.on('error', reject);
+                                    });
+                                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from URL fallback`);
+                                } catch (urlError) {
+                                    throw new Error(`PDF file not found at any of these paths:\n- ${normalizedPath}\n- ${encodedPath}\n- ${decodedPath}\n\nURL download also failed: ${urlError.message}`);
+                                }
+                            } else {
+                                throw new Error(`PDF file not found at any of these paths:\n- ${normalizedPath}\n- ${encodedPath}\n- ${decodedPath}`);
+                            }
+                        } else {
+                            // Use decoded path
+                            const [fileBuffer] = await decodedFile.download();
+                            pdfBytes = fileBuffer;
+                            console.log(`✅ Downloaded ${pdfBytes.length} bytes using decoded path`);
                         }
-                        
-                        // Use decoded path
-                        const [fileBuffer] = await decodedFile.download();
-                        pdfBytes = fileBuffer;
-                        console.log(`✅ Downloaded ${pdfBytes.length} bytes using decoded path`);
                     }
                     else {
                         // Use encoded path
@@ -276,72 +343,46 @@ exports.editPDF = functions.https
                         console.log(`✅ Downloaded ${pdfBytes.length} bytes using encoded path`);
                     }
                 }
-                else {
-                    // Original path works
-                    const [fileBuffer] = await file.download();
-                    pdfBytes = fileBuffer;
-                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage`);
-                }
-                
-               
-            } else if (pdfUrl) {
-                // Extract path from URL or download from URL
-                console.log(`📥 Extracting path from URL or downloading...`);
-                // Try to extract storage path from URL
-                const urlMatch = pdfUrl.match(/\/o\/(.+)\?/);
-                if (urlMatch) {
-                    const storagePath = decodeURIComponent(urlMatch[1]);
-                    console.log(`📁 Extracted storage path from URL: ${storagePath}`);
-                    const file = bucket.file(storagePath);
-                    
-                    // Check if file exists first
-                    const [exists] = await file.exists();
-                    if (!exists) {
-                        throw new Error(`PDF file not found at path: ${storagePath}`);
+                    else {
+                        // Original path works
+                        const [fileBuffer] = await file.download();
+                        pdfBytes = fileBuffer;
+                        console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage`);
                     }
-                    
-                    const [fileBuffer] = await file.download();
-                    pdfBytes = fileBuffer;
-                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from storage via URL`);
-                } else {
-                    // Download from public URL
-                    console.log(`📥 Downloading from public URL...`);
+            } catch (bucketError) {
+                // If bucket access fails and we haven't tried URL yet, try URL
+                console.log(`⚠️ Bucket access failed: ${bucketError.message}`);
+                if (pdfUrl && !pdfBytes) {
+                    console.log(`🔄 Falling back to URL download...`);
                     const https = require('https');
                     const http = require('http');
                     const url = require('url');
                     const parsedUrl = url.parse(pdfUrl);
                     const client = parsedUrl.protocol === 'https:' ? https : http;
-
+                    
                     pdfBytes = await new Promise((resolve, reject) => {
-                        const req = client.get(pdfUrl, (res) => {
-                            if (res.statusCode !== 200) {
-                                reject(new Error(`Failed to download PDF: HTTP ${res.statusCode}`));
+                        const request = client.get(pdfUrl, (response) => {
+                            if (response.statusCode !== 200) {
+                                reject(new Error(`Failed to download from URL: ${response.statusCode}`));
                                 return;
                             }
                             const chunks = [];
-                            res.on('data', (chunk) => chunks.push(chunk));
-                            res.on('end', () => resolve(Buffer.concat(chunks)));
-                            res.on('error', reject);
+                            response.on('data', (chunk) => chunks.push(chunk));
+                            response.on('end', () => resolve(Buffer.concat(chunks)));
+                            response.on('error', reject);
                         });
-                        req.on('error', reject);
-                        req.setTimeout(30000, () => {
-                            req.destroy();
-                            reject(new Error('Download timeout'));
-                        });
+                        request.on('error', reject);
                     });
-                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from public URL`);
+                    console.log(`✅ Downloaded ${pdfBytes.length} bytes from URL fallback`);
+                } else {
+                    throw new Error(`Failed to access bucket: ${bucketError.message}`);
                 }
-            } else {
-                throw new Error('Neither pdfStoragePath nor pdfUrl provided');
             }
-        } catch (error) {
-            console.error(`❌ Error downloading PDF: ${error.message}`);
-            console.error(`❌ Error stack: ${error.stack}`);
-            throw new functions.https.HttpsError(
-                'internal',
-                `Failed to download PDF: ${error.message}`,
-                error
-            );
+        }
+        
+        // Final check: if we still don't have PDF bytes, throw error
+        if (!pdfBytes) {
+            throw new Error('Failed to download PDF: No valid source provided (neither URL nor storage path worked)');
         }
 
         // Load PDF document
@@ -630,11 +671,12 @@ exports.editPDF = functions.https
         // Ensure baseFileName is clean (remove any path components)
         baseFileName = baseFileName.split('/').pop();
 
-        // Generate standardized storage paths
-        const timestamp = Date.now();
-        const mathlabPdfPath = `pdf/mathlab_institute/${timestamp}_mathlab_${baseFileName}`;
+        // ✅ FIX: Generate storage paths using document ID instead of timestamp
+        // Use originalPdfId (document ID) as the filename
+        const pdfFileName = originalPdfId ? `${originalPdfId}.pdf` : `${Date.now()}_uploaded.pdf`;
+        const mathlabPdfPath = `pdf/mathlab_institute/${pdfFileName}`;
         const schoolPdfPath = schoolId 
-            ? `pdf/schools/${schoolId}/${timestamp}_school_${baseFileName}`
+            ? `pdf/schools/${schoolId}/${pdfFileName}`
             : null;
 
         // Determine which PDF to generate based on useSchoolLogoForPdf flag
@@ -666,8 +708,24 @@ exports.editPDF = functions.https
 
         // Upload PDF to the determined storage path
         console.log(`📤 Uploading PDF to: ${finalStoragePath}`);
+        
+        // ✅ FIX: Always use explicit bucket name for uploads to ensure consistency
+        // Use .firebasestorage.app (actual bucket name in Firebase)
+        const projectIdForUpload = process.env.GCLOUD_PROJECT || "digitalmathlab-v2";
+        const bucketNameForUpload = `${projectIdForUpload}.firebasestorage.app`;
+        const uploadBucket = admin.storage().bucket(bucketNameForUpload);
+        
+        console.log(`📦 Upload bucket: ${uploadBucket.name}`);
+        console.log(`📁 Upload path: ${finalStoragePath}`);
+        console.log(`📁 Full path: gs://${uploadBucket.name}/${finalStoragePath}`);
+        
+        // ✅ FIX: Declare publicUrl outside try block for scope
+        let publicUrl;
+        
         try {
-            const file = bucket.file(finalStoragePath);
+            const file = uploadBucket.file(finalStoragePath);
+            
+            // Save the file
             await file.save(modifiedPdfBytes, {
                 metadata: {
                     contentType: 'application/pdf',
@@ -675,23 +733,31 @@ exports.editPDF = functions.https
             });
             console.log(`✅ PDF uploaded to storage`);
 
-            // Make file publicly readable
-            await file.makePublic();
-            console.log(`✅ PDF made public`);
-
-            // Get public URL
-            console.log(`✅ Public URL will be: https://storage.googleapis.com/${bucket.name}/${finalStoragePath}`);
+            // ✅ FIX: Generate signed URL (v4) instead of makePublic()
+            // This works with Uniform Bucket-Level Access enabled
+            // Signed URLs are secure and don't require object-level ACL permissions
+            // Note: Max expiration is 7 days (604800 seconds) for signed URLs
+            const [signedUrl] = await file.getSignedUrl({
+                action: 'read',
+                expires: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days (max allowed)
+                version: 'v4',
+            });
+            console.log(`✅ Generated signed URL (v4) for PDF`);
+            
+            // Use signed URL as the public URL
+            publicUrl = signedUrl;
+            console.log(`✅ PDF accessible via signed URL`);
         } catch (error) {
-            console.error(`❌ Error uploading PDF: ${error.message}`);
+            console.error(`❌ Error uploading PDF:`, error);
+            console.error(`❌ Bucket name: ${uploadBucket?.name}`);
+            console.error(`❌ Storage path: ${finalStoragePath}`);
+            console.error(`❌ Error details:`, JSON.stringify(error, null, 2));
             throw new functions.https.HttpsError(
                 'internal',
-                `Failed to upload PDF: ${error.message}`,
+                `Failed to upload PDF: ${error.message || JSON.stringify(error)}`,
                 error
             );
         }
-        
-        // Get public URL after successful upload
-        const publicUrl = `https://storage.googleapis.com/${bucket.name}/${finalStoragePath}`;
 
         // Prepare Firestore metadata with standardized paths
         const db = admin.firestore();
