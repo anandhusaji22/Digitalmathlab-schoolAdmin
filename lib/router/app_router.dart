@@ -236,6 +236,7 @@ class AppRouter {
           name: 'plans',
           builder: (context, state) {
             final schoolId = state.uri.queryParameters['schoolId'] ?? '';
+            final highlightClasses = state.uri.queryParameters['highlightClasses'] == 'true';
             if (schoolId.isEmpty) {
               return LoginPage(themeService: themeService);
             }
@@ -243,6 +244,7 @@ class AppRouter {
               themeService: themeService,
               firestoreService: firestoreService,
               schoolId: schoolId,
+              highlightClasses: highlightClasses,
             );
           },
         ),
@@ -363,8 +365,8 @@ extension AppRouterExtension on BuildContext {
   void goToClasses(String schoolId) =>
       go('${AppRouter.classes}?schoolId=$schoolId');
 
-  void goToPlans(String schoolId) =>
-      go('${AppRouter.plans}?schoolId=$schoolId');
+  void goToPlans(String schoolId, {bool highlightClasses = false}) =>
+      go('${AppRouter.plans}?schoolId=$schoolId${highlightClasses ? '&highlightClasses=true' : ''}');
 
   void goToTransactions(String schoolId) =>
       go('${AppRouter.transactions}?schoolId=$schoolId');

@@ -13,6 +13,7 @@ class Principal {
   final DateTime? createdAt;
   final DateTime? lastLogin;
   final Branding? branding;
+  final String? photoUrl;
 
   Principal({
     required this.principalId,
@@ -26,6 +27,7 @@ class Principal {
     this.createdAt,
     this.lastLogin,
     this.branding,
+    this.photoUrl,
   });
 
   Map<String, dynamic> toMap() {
@@ -41,6 +43,7 @@ class Principal {
       'createdAt': createdAt?.toIso8601String(),
       'lastLogin': lastLogin?.toIso8601String(),
       'branding': branding?.toMap(),
+      'photoUrl': photoUrl,
     };
   }
 
@@ -92,6 +95,7 @@ class Principal {
       branding: map['branding'] != null
           ? Branding.fromMap(map['branding'])
           : null,
+      photoUrl: map['photoUrl'],
     );
   }
 }

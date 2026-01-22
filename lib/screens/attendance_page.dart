@@ -555,52 +555,6 @@ class _AttendancePageState extends State<AttendancePage>
     );
   }
 
-  Widget _buildTimeSpentCard() {
-    final color = Colors.green;
-    return Card(
-      elevation: 2,
-      child: Container(
-        padding: const EdgeInsets.all(12.0),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          children: [
-            Icon(Icons.access_time, color: color, size: 24),
-            const SizedBox(height: 8),
-            if (_loadingTotalTime)
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: LoadingWidget(
-                  size: 20,
-                  strokeWidth: 2,
-                  color: color,
-                ),
-              )
-            else
-              Text(
-                _formatTime(_totalTimeSpentSeconds),
-                style: GoogleFonts.outfit(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                ),
-              ),
-            const SizedBox(height: 4),
-            Text(
-              'Total Time Spent',
-              style: GoogleFonts.outfit(
-                fontSize: 12,
-                color: Colors.grey.shade700,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   Widget _buildFilterChips() {
     return Container(

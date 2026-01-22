@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+// import 'package:flutter_colorpicker/flutter_colorpicker.dart'; // Commented out - using predefined colors
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -342,27 +342,6 @@ int skippedCount = 0;
     }
   }
 
-  void _showColorPicker({
-    required String title,
-    required Color currentColor,
-    required Future<void> Function(Color) onColorChanged,
-    void Function(Color)? onColorChangedRealtime,
-    VoidCallback? onCancel,
-  }) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return _ColorPickerDialog(
-          title: title,
-          initialColor: currentColor,
-          onColorChanged: onColorChanged,
-          onColorChangedRealtime: onColorChangedRealtime,
-          onCancel: onCancel,
-          primaryColor: widget.themeService.primaryColor,
-        );
-      },
-    );
-  }
 
   Future<void> _saveSchoolName() async {
     if (_schoolNameController.text.trim().isNotEmpty) {
@@ -464,123 +443,6 @@ int skippedCount = 0;
     }
   }
 
-  void _showResetConfirmation() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning, color: Colors.orange),
-            SizedBox(width: 8),
-            Text('Reset Color Theme'),
-          ],
-        ),
-        content: const Text(
-          'Are you sure you want to reset the color theme to default values? This will reset:\n\n'
-          '• Primary Color\n'
-          '• Secondary Color\n'
-          '• Accent Color\n'
-          '• Text Color\n\n'
-          'Note: School name and logo will remain unchanged.\n\n'
-          'This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(
-              'Cancel',
-              style: TextStyle(color: Colors.grey.shade600),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.of(context).pop();
-              await _resetToDefaults();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Reset'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _resetToDefaults() async {
-    try {
-      // Show loading indicator
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: LoadingWidget(
-                  size: 20,
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              ),
-              SizedBox(width: 16),
-              Text('Resetting color theme to defaults...'),
-            ],
-          ),
-          duration: Duration(seconds: 2),
-        ),
-      );
-
-      // Default color values
-      const defaultPrimaryColor = Colors.blue;
-      const defaultSecondaryColor = Colors.blue;
-      const defaultAccentColor = Colors.blue;
-      const defaultTextColor = Color(0xFF212121);
-
-      // Reset all colors only
-      await widget.themeService.updatePrimaryColor(
-        defaultPrimaryColor.shade700,
-        schoolId: widget.schoolId,
-        firestoreService: widget.firestoreService,
-      );
-      await widget.themeService.updateSecondaryColor(
-        defaultSecondaryColor.shade900,
-        schoolId: widget.schoolId,
-        firestoreService: widget.firestoreService,
-      );
-      await widget.themeService.updateAccentColor(
-        defaultAccentColor.shade400,
-        schoolId: widget.schoolId,
-        firestoreService: widget.firestoreService,
-      );
-      await widget.themeService.updateTextColor(
-        defaultTextColor,
-        schoolId: widget.schoolId,
-        firestoreService: widget.firestoreService,
-      );
-
-      // Note: School name and logo are NOT reset - they remain unchanged
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Color theme has been reset to default values'),
-          backgroundColor: Colors.green,
-          duration: Duration(seconds: 3),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error resetting color theme: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -663,10 +525,46 @@ int skippedCount = 0;
     );
   }
 
+  Future<void> _saveAllChanges() async {
+    // Save school name
+    if (_schoolNameController.text.trim().isNotEmpty) {
+      await _saveSchoolName();
+    }
+    // Other changes (logo, colors) are saved automatically when changed
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('All changes saved successfully'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
   Widget _buildSettingsContent({
     required bool isMobile,
     required bool isTablet,
   }) {
+    // Predefined theme colors
+    final predefinedColors = [
+      {'name': 'Green', 'color': Colors.green, 'value': Colors.green.shade700},
+      {'name': 'Pink', 'color': Colors.pink, 'value': Colors.pink.shade700},
+      {'name': 'Blue', 'color': Colors.blue, 'value': Colors.blue.shade700},
+      {'name': 'Orange', 'color': Colors.orange, 'value': Colors.orange.shade700},
+      {'name': 'Red', 'color': Colors.red, 'value': Colors.red.shade700},
+    ];
+
+    // Find which predefined color matches current primary color
+    Color? currentPredefinedColor;
+    for (var colorData in predefinedColors) {
+      final color = colorData['value'] as Color;
+      // Check if current primary color is close to this predefined color
+      if ((widget.themeService.primaryColor.value & 0xFFFFFF) ==
+          (color.value & 0xFFFFFF)) {
+        currentPredefinedColor = color;
+        break;
+      }
+    }
+
     return ListView(
       padding: EdgeInsets.all(
         isMobile
@@ -676,470 +574,332 @@ int skippedCount = 0;
             : 20.0,
       ),
       children: [
-        // School Name Section
-        Card(
-          elevation: 2,
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        // Page Header
+        Padding(
+          padding: const EdgeInsets.only(bottom: 24.0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.school, color: widget.themeService.primaryColor),
-                    const SizedBox(width: 12),
                     Text(
-                      'School Name',
+                      'Settings',
                       style: TextStyle(
-                        fontSize: 18,
+                        fontSize: isMobile ? 28 : 32,
                         fontWeight: FontWeight.bold,
                         color: widget.themeService.textColor,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Manage your school information and customize your dashboard',
+                      style: TextStyle(
+                        fontSize: isMobile ? 14 : 16,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _schoolNameController,
-                  decoration: InputDecoration(
-                    labelText: 'School Name',
-                    hintText: 'Enter school name',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    prefixIcon: const Icon(Icons.edit),
+              ),
+              ElevatedButton.icon(
+                onPressed: _saveAllChanges,
+                icon: const Icon(Icons.save, size: 20),
+                label: const Text('Save Changes'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: widget.themeService.primaryColor,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // Main Settings Card (White with Blue Border)
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: widget.themeService.primaryColor,
+              width: 2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.05),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Name of School Section
+                Text(
+                  'Name of School',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: widget.themeService.textColor,
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: _saveSchoolName,
-                    icon: const Icon(Icons.save),
-                    label: const Text('Save School Name'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: widget.themeService.primaryColor,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                TextField(
+                  controller: _schoolNameController,
+                  decoration: InputDecoration(
+                    hintText: 'Name of the School',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: widget.themeService.primaryColor,
+                        width: 2,
                       ),
+                    ),
+                    filled: true,
+                    fillColor: Colors.grey.shade50,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
+                const SizedBox(height: 32),
 
-        // Logo Section
-        Card(
-          elevation: 2,
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.image, color: widget.themeService.primaryColor),
-                    const SizedBox(width: 12),
-                    Text(
-                      'School Logo',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: widget.themeService.textColor,
+                // School Logo Section
+                Text(
+                  'School Logo',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: widget.themeService.textColor,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GestureDetector(
+                  onTap: _pickImage,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 32,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.grey.shade300,
+                        width: 2,
+                        style: BorderStyle.solid,
                       ),
                     ),
-                  ],
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.description,
+                          size: 48,
+                          color: Colors.grey.shade400,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Drag your file or',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ElevatedButton(
+                          onPressed: _pickImage,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: widget.themeService.primaryColor,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 12,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          child: const Text('Choose file'),
+                        ),
+                        if (_selectedLogoPath != null) ...[
+                          const SizedBox(height: 20),
+                          Container(
+                            width: 150,
+                            height: 150,
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.grey.shade300,
+                                width: 1,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: WebSafeImage(
+                                imagePath: _selectedLogoPath,
+                                width: 150,
+                                height: 150,
+                                fit: BoxFit.contain,
+                                placeholder: Icon(
+                                  Icons.image,
+                                  size: 64,
+                                  color: widget.themeService.primaryColor,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextButton.icon(
+                            onPressed: () async {
+                              if (widget.schoolId.isNotEmpty) {
+                                try {
+                                  await widget.firestoreService.deleteLogo(
+                                    widget.schoolId,
+                                  );
+                                } catch (e) {
+                                  debugPrint('Error deleting logo: $e');
+                                }
+                              }
+                              setState(() {
+                                _selectedLogoPath = null;
+                              });
+                              await widget.themeService.updateLogoPath(
+                                null,
+                                schoolId: widget.schoolId,
+                                firestoreService: widget.firestoreService,
+                              );
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Logo removed'),
+                                  backgroundColor: Colors.orange,
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            label: const Text('Remove Logo'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.red.shade700,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 32),
+
+                // Theme Customization Section
+                Text(
+                  'Theme Customization',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: widget.themeService.textColor,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Customize your dashboard\'s color scheme',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey.shade600,
+                  ),
                 ),
                 const SizedBox(height: 16),
-                Center(
-                  child: Column(
-                    children: [
-                      Container(
-              
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade200,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: Colors.grey.shade300,
-                            width: 2,
-                          ),
-                        ),
-                        child: _selectedLogoPath != null
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: WebSafeImage(
-                                  imagePath: _selectedLogoPath,
-                         
-                                  fit: BoxFit.cover,
-                                  placeholder: Icon(
-                                    Icons.school,
-                                    size: 64,
-                                    color: widget.themeService.primaryColor,
-                                  ),
-                                ),
-                              )
-                            : Icon(
-                                Icons.school,
-                                size: 64,
-                                color: widget.themeService.primaryColor,
-                              ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: _pickImage,
-                        icon: const Icon(Icons.upload),
-                        label: const Text('Upload Logo'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: widget.themeService.primaryColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 12,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                      if (_selectedLogoPath != null) ...[
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: () async {
-                            // Delete from Firebase Storage if schoolId exists
-                            if (widget.schoolId.isNotEmpty) {
-                              try {
-                                await widget.firestoreService.deleteLogo(
-                                  widget.schoolId,
-                                );
-                                // Note: Node.js server will use updated Firestore data
-                                // (null logoUrl) when generating PDFs, so no explicit API call needed
-                              } catch (e) {
-                                debugPrint(
-                                  'Error deleting logo from storage: $e',
-                                );
-                              }
-                            }
-
-                            setState(() {
-                              _selectedLogoPath = null;
-                            });
-                            await widget.themeService.updateLogoPath(
-                              null,
-                              schoolId: widget.schoolId,
-                              firestoreService: widget.firestoreService,
-                            );
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Logo removed'),
-                                backgroundColor: Colors.orange,
-                              ),
-                            );
-                          },
-                          child: const Text('Remove Logo'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Color Settings Section
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: Colors.grey.shade200, width: 1),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(20.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+                // Predefined Color Swatches
                 Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: widget.themeService.primaryColor.withValues(
-                          alpha: 0.1,
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.palette,
-                        color: widget.themeService.primaryColor,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      'Color Theme',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.3,
-                        color: widget.themeService.textColor,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-
-                // Primary Color
-                _ColorPickerTile(
-                  title: 'Primary Color',
-                  color: widget.themeService.primaryColor,
-                  onTap: () {
-                    _showColorPicker(
-                      title: 'Primary',
-                      currentColor: widget.themeService.primaryColor,
-                      onColorChanged: (color) async {
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  children: predefinedColors.map((colorData) {
+                    final color = colorData['value'] as Color;
+                    final isSelected = currentPredefinedColor == color ||
+                        (currentPredefinedColor == null &&
+                            (widget.themeService.primaryColor.value &
+                                    0xFFFFFF) ==
+                                (color.value & 0xFFFFFF));
+                    return GestureDetector(
+                      onTap: () async {
                         await widget.themeService.updatePrimaryColor(
                           color,
                           schoolId: widget.schoolId,
                           firestoreService: widget.firestoreService,
                         );
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Primary color updated and saved to database',
-                            ),
-                            backgroundColor: Colors.green,
-                          ),
+                        // Update secondary color to darker shade
+                        final darkerColor = Color.fromRGBO(
+                          (color.red * 0.6).round(),
+                          (color.green * 0.6).round(),
+                          (color.blue * 0.6).round(),
+                          1.0,
                         );
-                      },
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                // Secondary Color
-                _ColorPickerTile(
-                  title: 'Secondary Color',
-                  color: widget.themeService.secondaryColor,
-                  onTap: () {
-                    _showColorPicker(
-                      title: 'Secondary',
-                      currentColor: widget.themeService.secondaryColor,
-                      onColorChanged: (color) async {
                         await widget.themeService.updateSecondaryColor(
-                          color,
+                          darkerColor,
                           schoolId: widget.schoolId,
                           firestoreService: widget.firestoreService,
                         );
                         if (!mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text(
-                              'Secondary color updated and saved to database',
-                            ),
+                            content: Text('Theme color updated'),
                             backgroundColor: Colors.green,
                           ),
                         );
                       },
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                // Accent Color - Commented out
-                // _ColorPickerTile(
-                //   title: 'Accent Color',
-                //   color: widget.themeService.accentColor,
-                //   onTap: () {
-                //     _showColorPicker(
-                //       title: 'Accent',
-                //       currentColor: widget.themeService.accentColor,
-                //       onColorChanged: (color) async {
-                //         await widget.themeService.updateAccentColor(
-                //           color,
-                //           schoolId: widget.schoolId,
-                //           firestoreService: widget.firestoreService,
-                //         );
-                //         if (!mounted) return;
-                //         ScaffoldMessenger.of(context).showSnackBar(
-                //           const SnackBar(
-                //             content: Text('Accent color updated and saved to database'),
-                //             backgroundColor: Colors.green,
-                //           ),
-                //         );
-                //       },
-                //     );
-                //   },
-                // ),
-                // const SizedBox(height: 12),
-
-                // Text Color
-                _ColorPickerTile(
-                  title: 'Text Color',
-                  color: widget.themeService.textColor,
-                  onTap: () {
-                    // Store original color to revert if cancelled
-                    final originalColor = widget.themeService.textColor;
-                    _showColorPicker(
-                      title: 'Text',
-                      currentColor: widget.themeService.textColor,
-                      onColorChangedRealtime: (color) {
-                        // Update color immediately for real-time preview (without saving to Firestore)
-                        widget.themeService.updateTextColorRealtime(color);
-                      },
-                      onColorChanged: (color) async {
-                        try {
-                          // Final save to SharedPreferences and Firestore
-                          await widget.themeService.updateTextColor(
-                            color,
-                            schoolId: widget.schoolId,
-                            firestoreService: widget.firestoreService,
-                          );
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Text color updated and saved to database',
-                              ),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        } catch (e) {
-                          if (!mounted) return;
-                          debugPrint('Error updating text color: $e');
-                          // Revert to original color on error
-                          widget.themeService.updateTextColorRealtime(
-                            originalColor,
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Error saving text color: $e'),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
-                        }
-                      },
-                      onCancel: () {
-                        // Revert to original color if cancelled
-                        widget.themeService.updateTextColorRealtime(
-                          originalColor,
-                        );
-                      },
-                    );
-                  },
-                ),
-                const SizedBox(height: 20),
-
-                // Reset Button
-                Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.red.shade300, width: 1.5),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: ElevatedButton.icon(
-                    onPressed: _showResetConfirmation,
-                    icon: const Icon(Icons.restore),
-                    label: const Text(
-                      'Reset to Default',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      foregroundColor: Colors.red.shade700,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Preview Section
-        Card(
-          elevation: 2,
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.preview,
-                      color: widget.themeService.primaryColor,
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      'Theme Preview',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: widget.themeService.textColor,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        widget.themeService.primaryColor,
-                        widget.themeService.secondaryColor,
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    children: [
-                      if (widget.themeService.logoPath != null)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: SizedBox(
-                            width: 80,
-                            height: 80,
-                            child: WebSafeImage(
-                              imagePath: widget.themeService.logoPath,
-                              fit: BoxFit.contain,
-                              placeholder: const Icon(
-                                Icons.school,
-                                size: 40,
-                                color: Colors.white,
-                              ),
-                            ),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 16),
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isSelected
+                                ? widget.themeService.primaryColor
+                                : Colors.grey.shade300,
+                            width: isSelected ? 3 : 2,
                           ),
-                        )
-                      else
-                        const Icon(Icons.school, size: 60, color: Colors.white),
-                      const SizedBox(height: 12),
-                      Text(
-                        widget.themeService.schoolName,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                          boxShadow: isSelected
+                              ? [
+                                  BoxShadow(
+                                    color: color.withOpacity(0.4),
+                                    blurRadius: 8,
+                                    spreadRadius: 2,
+                                  ),
+                                ]
+                              : null,
                         ),
+                        child: isSelected
+                            ? const Icon(
+                                Icons.check,
+                                color: Colors.white,
+                                size: 28,
+                              )
+                            : null,
                       ),
-                    ],
-                  ),
+                    );
+                  }).toList(),
                 ),
               ],
             ),
@@ -1318,144 +1078,145 @@ class _PageAppBar extends StatelessWidget {
   }
 }
 
-class _ColorPickerDialog extends StatefulWidget {
-  final String title;
-  final Color initialColor;
-  final Future<void> Function(Color) onColorChanged;
-  final void Function(Color)? onColorChangedRealtime;
-  final VoidCallback? onCancel;
-  final Color primaryColor;
+// Color picker dialog - kept for potential future use
+// class _ColorPickerDialog extends StatefulWidget {
+//   final String title;
+//   final Color initialColor;
+//   final Future<void> Function(Color) onColorChanged;
+//   final void Function(Color)? onColorChangedRealtime;
+//   final VoidCallback? onCancel;
+//   final Color primaryColor;
 
-  const _ColorPickerDialog({
-    required this.title,
-    required this.initialColor,
-    required this.onColorChanged,
-    this.onColorChangedRealtime,
-    this.onCancel,
-    required this.primaryColor,
-  });
+//   const _ColorPickerDialog({
+//     required this.title,
+//     required this.initialColor,
+//     required this.onColorChanged,
+//     this.onColorChangedRealtime,
+//     this.onCancel,
+//     required this.primaryColor,
+//   });
 
-  @override
-  State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
-}
+//   @override
+//   State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
+// }
 
-class _ColorPickerDialogState extends State<_ColorPickerDialog> {
-  late Color selectedColor;
+// class _ColorPickerDialogState extends State<_ColorPickerDialog> {
+//   late Color selectedColor;
 
-  @override
-  void initState() {
-    super.initState();
-    selectedColor = widget.initialColor;
-  }
+//   @override
+//   void initState() {
+//     super.initState();
+//     selectedColor = widget.initialColor;
+//   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(
-        'Pick ${widget.title} Color',
-        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Full color picker - allows choosing ANY color
-            ColorPicker(
-              pickerColor: selectedColor,
-              onColorChanged: (Color color) {
-                setState(() {
-                  selectedColor = color;
-                });
-                // Update color in real-time if callback provided
-                widget.onColorChangedRealtime?.call(color);
-              },
-              enableAlpha: false,
-              displayThumbColor: true,
-              paletteType: PaletteType.hslWithSaturation,
-              pickerAreaHeightPercent: 0.7,
-              labelTypes: const [],
-              pickerAreaBorderRadius: BorderRadius.circular(20),
-            ),
-            const SizedBox(height: 16),
-            // Real-time color preview
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.grey.shade300),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: selectedColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.grey.shade400, width: 2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: selectedColor.withValues(alpha: 0.3),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Selected Color',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.grey.shade700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '#${selectedColor.value.toRadixString(16).substring(2).toUpperCase()}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey.shade600,
-                          fontFamily: 'monospace',
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            Navigator.of(context).pop();
-            widget.onCancel?.call();
-          },
-          child: Text('Cancel', style: TextStyle(color: Colors.grey.shade600)),
-        ),
-        ElevatedButton(
-          onPressed: () async {
-            Navigator.of(context).pop();
-            await widget.onColorChanged(selectedColor);
-          },
-          style: ElevatedButton.styleFrom(
-            backgroundColor: widget.primaryColor,
-            foregroundColor: Colors.white,
-          ),
-          child: const Text('Save'),
-        ),
-      ],
-    );
-  }
-}
+//   @override
+//   Widget build(BuildContext context) {
+//     return AlertDialog(
+//       title: Text(
+//         'Pick ${widget.title} Color',
+//         style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+//       ),
+//       content: SingleChildScrollView(
+//         child: Column(
+//           mainAxisSize: MainAxisSize.min,
+//           children: [
+//             // Full color picker - allows choosing ANY color
+//             ColorPicker(
+//               pickerColor: selectedColor,
+//               onColorChanged: (Color color) {
+//                 setState(() {
+//                   selectedColor = color;
+//                 });
+//                 // Update color in real-time if callback provided
+//                 widget.onColorChangedRealtime?.call(color);
+//               },
+//               enableAlpha: false,
+//               displayThumbColor: true,
+//               paletteType: PaletteType.hslWithSaturation,
+//               pickerAreaHeightPercent: 0.7,
+//               labelTypes: const [],
+//               pickerAreaBorderRadius: BorderRadius.circular(20),
+//             ),
+//             const SizedBox(height: 16),
+//             // Real-time color preview
+//             Container(
+//               padding: const EdgeInsets.all(16),
+//               decoration: BoxDecoration(
+//                 color: Colors.grey.shade100,
+//                 borderRadius: BorderRadius.circular(12),
+//                 border: Border.all(color: Colors.grey.shade300),
+//               ),
+//               child: Row(
+//                 mainAxisAlignment: MainAxisAlignment.center,
+//                 children: [
+//                   Container(
+//                     width: 48,
+//                     height: 48,
+//                     decoration: BoxDecoration(
+//                       color: selectedColor,
+//                       shape: BoxShape.circle,
+//                       border: Border.all(color: Colors.grey.shade400, width: 2),
+//                       boxShadow: [
+//                         BoxShadow(
+//                           color: selectedColor.withValues(alpha: 0.3),
+//                           blurRadius: 8,
+//                           offset: const Offset(0, 2),
+//                         ),
+//                       ],
+//                     ),
+//                   ),
+//                   const SizedBox(width: 12),
+//                   Column(
+//                     crossAxisAlignment: CrossAxisAlignment.start,
+//                     children: [
+//                       Text(
+//                         'Selected Color',
+//                         style: TextStyle(
+//                           fontSize: 16,
+//                           fontWeight: FontWeight.w500,
+//                           color: Colors.grey.shade700,
+//                         ),
+//                       ),
+//                       const SizedBox(height: 4),
+//                       Text(
+//                         '#${selectedColor.value.toRadixString(16).substring(2).toUpperCase()}',
+//                         style: TextStyle(
+//                           fontSize: 14,
+//                           color: Colors.grey.shade600,
+//                           fontFamily: 'monospace',
+//                         ),
+//                       ),
+//                     ],
+//                   ),
+//                 ],
+//               ),
+//             ),
+//           ],
+//         ),
+//       ),
+//       actions: [
+//         TextButton(
+//           onPressed: () {
+//             Navigator.of(context).pop();
+//             widget.onCancel?.call();
+//           },
+//           child: Text('Cancel', style: TextStyle(color: Colors.grey.shade600)),
+//         ),
+//         ElevatedButton(
+//           onPressed: () async {
+//             Navigator.of(context).pop();
+//             await widget.onColorChanged(selectedColor);
+//           },
+//           style: ElevatedButton.styleFrom(
+//             backgroundColor: widget.primaryColor,
+//             foregroundColor: Colors.white,
+//           ),
+//           child: const Text('Save'),
+//         ),
+//       ],
+//     );
+//   }
+// }
 
 // Loading Dialog Widget
 class _LoadingDialog extends StatelessWidget {
@@ -1496,63 +1257,64 @@ class _LoadingDialog extends StatelessWidget {
   }
 }
 
-class _ColorPickerTile extends StatelessWidget {
-  final String title;
-  final Color color;
-  final VoidCallback onTap;
+// Color picker tile widget - kept for potential future use
+// class _ColorPickerTile extends StatelessWidget {
+//   final String title;
+//   final Color color;
+//   final VoidCallback onTap;
 
-  const _ColorPickerTile({
-    required this.title,
-    required this.color,
-    required this.onTap,
-  });
+//   const _ColorPickerTile({
+//     required this.title,
+//     required this.color,
+//     required this.onTap,
+//   });
 
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-        decoration: BoxDecoration(
-          color: Colors.grey.shade50,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.shade200, width: 1),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.grey.shade300, width: 2),
-                boxShadow: [
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: -0.2,
-                  color: Colors.grey.shade700,
-                ),
-              ),
-            ),
-            Icon(Icons.chevron_right, color: Colors.grey.shade400),
-          ],
-        ),
-      ),
-    );
-  }
-}
+//   @override
+//   Widget build(BuildContext context) {
+//     return InkWell(
+//       onTap: onTap,
+//       borderRadius: BorderRadius.circular(12),
+//       child: Container(
+//         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+//         decoration: BoxDecoration(
+//           color: Colors.grey.shade50,
+//           borderRadius: BorderRadius.circular(12),
+//           border: Border.all(color: Colors.grey.shade200, width: 1),
+//         ),
+//         child: Row(
+//           children: [
+//             Container(
+//               width: 48,
+//               height: 48,
+//               decoration: BoxDecoration(
+//                 color: color,
+//                 shape: BoxShape.circle,
+//                 border: Border.all(color: Colors.grey.shade300, width: 2),
+//                 boxShadow: [
+//                   BoxShadow(
+//                     color: color.withValues(alpha: 0.3),
+//                     blurRadius: 8,
+//                     offset: const Offset(0, 2),
+//                   ),
+//                 ],
+//               ),
+//             ),
+//             const SizedBox(width: 16),
+//             Expanded(
+//               child: Text(
+//                 title,
+//                 style: TextStyle(
+//                   fontSize: 16,
+//                   fontWeight: FontWeight.w500,
+//                   letterSpacing: -0.2,
+//                   color: Colors.grey.shade700,
+//                 ),
+//               ),
+//             ),
+//             Icon(Icons.chevron_right, color: Colors.grey.shade400),
+//           ],
+//         ),
+//       ),
+//     );
+//   }
+// }

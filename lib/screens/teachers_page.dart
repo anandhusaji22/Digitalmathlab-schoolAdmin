@@ -136,7 +136,12 @@ class _TeachersPageState extends State<TeachersPage> {
             });
           },
           onAddPressed: () {
-            context.goToAddEditTeacher(widget.schoolId);
+            AddEditTeacherDialog.show(
+                      context: context,
+                      schoolId: widget.schoolId,
+                      themeService: widget.themeService,
+                      firestoreService: widget.firestoreService,
+                    );
           },
         ),
       ),
@@ -231,7 +236,12 @@ class _TeachersPageState extends State<TeachersPage> {
                 const SizedBox(height: 8),
                 ElevatedButton.icon(
                   onPressed: () {
-                    context.goToAddEditTeacher(widget.schoolId);
+                    AddEditTeacherDialog.show(
+                      context: context,
+                      schoolId: widget.schoolId,
+                      themeService: widget.themeService,
+                      firestoreService: widget.firestoreService,
+                    );
                   },
                   icon: const Icon(Icons.add),
                   label: const Text('Add Teacher'),
@@ -283,25 +293,7 @@ class _TeachersPageState extends State<TeachersPage> {
                         ],
                       ),
                     ),
-                    SizedBox(width: isMobile ? 12 : 16),
-                    // ElevatedButton.icon(
-                    //   onPressed: () {
-                    //     context.goToAddEditTeacher(widget.schoolId);
-                    //   },
-                    //   icon: const Icon(Icons.add, color: Colors.white, size: 20),
-                    //   label: const Text('Add Teacher'),
-                    //   style: ElevatedButton.styleFrom(
-                    //     backgroundColor: widget.themeService.primaryColor,
-                    //     foregroundColor: Colors.white,
-                    //     padding: EdgeInsets.symmetric(
-                    //       horizontal: isMobile ? 12 : 16,
-                    //       vertical: isMobile ? 10 : 12,
-                    //     ),
-                    //     shape: RoundedRectangleBorder(
-                    //       borderRadius: BorderRadius.circular(8),
-                    //     ),
-                    //   ),
-                    // ),
+                    SizedBox(width: isMobile ? 12 : 16),              
                   ],
                 ),
               ),
@@ -1321,21 +1313,36 @@ class _PageAppBar extends StatelessWidget {
           ),
           // Right side - Add button and Principal Name and Icon
           const SizedBox(width: 8),
-          ElevatedButton.icon(
-            onPressed: onAddPressed,
-            icon: const Icon(Icons.add, color: Colors.white, size: 20),
-            label: const Text('Add Teacher'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: themeService.primaryColor,
-              foregroundColor: Colors.white,
-              padding: EdgeInsets.symmetric(
-                horizontal: isMobile ? 12 : 16,
-                vertical: isMobile ? 8 : 12,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
+          Builder(
+            builder: (context) {
+              // Function to handle add teacher action
+              void handleAddTeacher() {
+                // Open the Add Teacher dialog
+                AddEditTeacherDialog.show(
+                  context: context,
+                  schoolId: schoolId,
+                  themeService: themeService,
+                  firestoreService: firestoreService,
+                );
+              }
+              
+              return ElevatedButton.icon(
+                onPressed: handleAddTeacher,
+                icon: const Icon(Icons.add, color: Colors.white, size: 20),
+                label: const Text('Add Teacher'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: themeService.primaryColor,
+                  foregroundColor: Colors.white,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 12 : 16,
+                    vertical: isMobile ? 8 : 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(width: 8),
           StreamBuilder<List<Principal>>(
@@ -1387,3 +1394,4 @@ class _PageAppBar extends StatelessWidget {
     );
   }
 }
+              

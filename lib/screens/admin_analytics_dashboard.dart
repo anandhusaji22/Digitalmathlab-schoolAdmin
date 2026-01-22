@@ -3,7 +3,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'package:fl_chart/fl_chart.dart';
-import 'package:flutter/foundation.dart';
 import '../services/admin_analytics_repository.dart';
 import '../services/screen_tracker_mixin.dart';
 import '../services/firestore_service.dart';
@@ -122,68 +121,12 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
               _currentStatus = status;
             });
 
-            // Show notification if tab becomes inactive
-            final tabStatus = status['tabStatus'] as String?;
-            final isActive = status['isActive'] as bool? ?? true;
 
-            if (tabStatus == 'inactive' || !isActive) {
-              _showTabInactiveNotification();
-            } else if (tabStatus == 'active' &&
-                _currentStatus?['tabStatus'] == 'inactive') {
-              _showTabActiveNotification();
-            }
           }
         });
   }
 
-  void _showTabInactiveNotification() {
-    // ScaffoldMessenger.of(context).showSnackBar(
-    //   SnackBar(
-    //     content: Row(
-    //       children: [
-    //         Icon(Icons.warning, color: Colors.orange[300]),
-    //         const SizedBox(width: 12),
-    //         Expanded(
-    //           child: Text(
-    //             'Student left the screen or opened another tab',
-    //             style: GoogleFonts.outfit(),
-    //           ),
-    //         ),
-    //       ],
-    //     ),
-    //     backgroundColor: Colors.orange[700],
-    //     duration: const Duration(seconds: 4),
-    //     action: SnackBarAction(
-    //       label: 'Dismiss',
-    //       textColor: Colors.white,
-    //       onPressed: () {
-    //         _showTabInactiveNotification();
-    //       },
-    //     ),
-    //   ),
-    // );
-  }
-
-  void _showTabActiveNotification() {
-    // ScaffoldMessenger.of(context).showSnackBar(
-    //   SnackBar(
-    //     content: Row(
-    //       children: [
-    //         Icon(Icons.check_circle, color: Colors.green[300]),
-    //         const SizedBox(width: 12),
-    //         Expanded(
-    //           child: Text(
-    //             'Student returned to the screen',
-    //             style: GoogleFonts.outfit(),
-    //           ),
-    //         ),
-    //       ],
-    //     ),
-    //     backgroundColor: Colors.green[700],
-    //     duration: const Duration(seconds: 3),
-    //   ),
-    // );
-  }
+ 
 
   Future<void> _fetchStudents() async {
     setState(() {

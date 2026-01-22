@@ -16,7 +16,7 @@ import '../router/app_router.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/add_edit_teacher_dialog.dart';
 import '../widgets/add_edit_student_dialog.dart';
-import 'dart:io';
+import 'dart:typed_data';
 
 class DashboardPage extends StatefulWidget {
   final ThemeService themeService;
@@ -883,7 +883,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                           primaryColor:
                                               widget.themeService.primaryColor,
                                           onTap: () {
-                                            _showAllowedClassesDialog(context);
+                                            context.goToPlans(widget.schoolId, highlightClasses: true);
                                           },
                                         ),
                                       ],
@@ -951,7 +951,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                                     .themeService
                                                     .primaryColor,
                                                 onTap: () {
-                                                  _showAllowedClassesDialog(context);
+                                                  context.goToPlans(widget.schoolId, highlightClasses: true);
                                                 },
                                               ),
                                             ),
@@ -1028,7 +1028,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                                     .themeService
                                                     .primaryColor,
                                                 onTap: () {
-                                                  _showAllowedClassesDialog(context);
+                                                  context.goToPlans(widget.schoolId, highlightClasses: true);
                                                 },
                                               ),
                                             ),
@@ -1627,20 +1627,32 @@ class _DashboardPageState extends State<DashboardPage> {
                         ? 35
                         : 40,
                     backgroundColor: widget.themeService.primaryColor,
-                    child: Text(
-                      principal.name.isNotEmpty
-                          ? principal.name[0].toUpperCase()
-                          : 'A',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: isMobile
-                            ? 24
-                            : isTablet
-                            ? 28
-                            : 32,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    backgroundImage: (principal.photoUrl != null &&
+                            principal.photoUrl!.isNotEmpty)
+                        ? NetworkImage(principal.photoUrl!)
+                        : (principal.branding?.logoUrl != null &&
+                                principal.branding!.logoUrl!.isNotEmpty)
+                            ? NetworkImage(principal.branding!.logoUrl!)
+                            : null,
+                    child: (principal.photoUrl == null ||
+                            principal.photoUrl!.isEmpty) &&
+                            (principal.branding?.logoUrl == null ||
+                                principal.branding!.logoUrl!.isEmpty)
+                        ? Text(
+                            principal.name.isNotEmpty
+                                ? principal.name[0].toUpperCase()
+                                : 'A',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: isMobile
+                                  ? 24
+                                  : isTablet
+                                  ? 28
+                                  : 32,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          )
+                        : null,
                   ),
                   SizedBox(
                     width: isMobile
@@ -1823,10 +1835,17 @@ class _DashboardPageState extends State<DashboardPage> {
                 CircleAvatar(
                   radius: 60,
                   backgroundColor: widget.themeService.primaryColor,
-                  backgroundImage: principal.branding?.logoUrl != null
-                      ? NetworkImage(principal.branding!.logoUrl!)
-                      : null,
-                  child: principal.branding?.logoUrl == null
+                  backgroundImage: (principal.photoUrl != null &&
+                          principal.photoUrl!.isNotEmpty)
+                      ? NetworkImage(principal.photoUrl!)
+                      : (principal.branding?.logoUrl != null &&
+                              principal.branding!.logoUrl!.isNotEmpty)
+                          ? NetworkImage(principal.branding!.logoUrl!)
+                          : null,
+                  child: (principal.photoUrl == null ||
+                          principal.photoUrl!.isEmpty) &&
+                          (principal.branding?.logoUrl == null ||
+                              principal.branding!.logoUrl!.isEmpty)
                       ? Text(
                           principal.name.isNotEmpty
                               ? principal.name[0].toUpperCase()
@@ -1939,7 +1958,8 @@ class _DashboardPageState extends State<DashboardPage> {
     final _phoneController = TextEditingController(text: principal.phone ?? '');
     final _formKey = GlobalKey<FormState>();
     final ImagePicker _picker = ImagePicker();
-    String? _selectedPhotoPath;
+    XFile? _selectedImageFile;
+    Uint8List? _selectedImageBytes;
     bool _isLoading = false;
 
     showDialog(
@@ -1985,8 +2005,11 @@ class _DashboardPageState extends State<DashboardPage> {
                             );
 
                             if (image != null) {
+                              // Read bytes for cross-platform compatibility
+                              final imageBytes = await image.readAsBytes();
                               setState(() {
-                                _selectedPhotoPath = image.path;
+                                _selectedImageFile = image;
+                                _selectedImageBytes = imageBytes;
                               });
                             }
                           } catch (e) {
@@ -2003,12 +2026,12 @@ class _DashboardPageState extends State<DashboardPage> {
                         child: CircleAvatar(
                           radius: 60,
                           backgroundColor: widget.themeService.primaryColor,
-                          backgroundImage: _selectedPhotoPath != null
-                              ? FileImage(File(_selectedPhotoPath!))
+                          backgroundImage: _selectedImageBytes != null
+                              ? MemoryImage(_selectedImageBytes!)
                               : principal.branding?.logoUrl != null
                                   ? NetworkImage(principal.branding!.logoUrl!)
                                   : null,
-                          child: _selectedPhotoPath == null &&
+                          child: _selectedImageBytes == null &&
                                   principal.branding?.logoUrl == null
                               ? Text(
                                   principal.name.isNotEmpty
@@ -2113,36 +2136,86 @@ class _DashboardPageState extends State<DashboardPage> {
                               };
 
                               // Upload photo if selected
-                              if (_selectedPhotoPath != null) {
+                              if (_selectedImageFile != null) {
                                 try {
-                                  final file = File(_selectedPhotoPath!);
-                                  final imageBytes = await file.readAsBytes();
+                                  // Read image bytes - works on all platforms
+                                  final imageBytes = await _selectedImageFile!.readAsBytes();
+                                  
+                                  // Detect MIME type from file extension
+                                  String? mimeType;
+                                  final fileName = _selectedImageFile!.name.toLowerCase();
+                                  if (fileName.endsWith('.png')) {
+                                    mimeType = 'image/png';
+                                  } else if (fileName.endsWith('.jpg') || fileName.endsWith('.jpeg')) {
+                                    mimeType = 'image/jpeg';
+                                  } else if (fileName.endsWith('.gif')) {
+                                    mimeType = 'image/gif';
+                                  } else if (fileName.endsWith('.webp')) {
+                                    mimeType = 'image/webp';
+                                  } else {
+                                    mimeType = 'image/jpeg'; // Default
+                                  }
+                                  
+                                  // Upload to Firebase Storage
                                   final photoUrl = await widget.firestoreService
                                       .uploadLogo(
                                     widget.schoolId,
                                     imageBytes: imageBytes,
-                                    mimeType: 'image/png',
+                                    mimeType: mimeType,
                                   );
-                                  // Store photo URL in branding or add photoUrl field
+                                  
+                                  // Store photo URL
                                   updateData['photoUrl'] = photoUrl;
-                                  // Also update branding if it exists
+                                  
+                                  // Update or create branding
                                   if (principal.branding != null) {
+                                    // Update existing branding
                                     updateData['branding'] = {
                                       ...principal.branding!.toMap(),
                                       'logoUrl': photoUrl,
                                     };
+                                  } else {
+                                    // Create new branding with photo URL
+                                    // Get school to get school name for branding
+                                    try {
+                                      final school = await widget.firestoreService.getSchool(widget.schoolId);
+                                      updateData['branding'] = {
+                                        'schoolName': school?.schoolName ?? 'School',
+                                        'logoUrl': photoUrl,
+                                        'primaryColor': widget.themeService.primaryColor.value,
+                                        'secondaryColor': widget.themeService.secondaryColor.value,
+                                        'accentColor': widget.themeService.primaryColor.value,
+                                        'textColor': widget.themeService.textColor.value,
+                                      };
+                                    } catch (e) {
+                                      // If can't get school, create minimal branding
+                                      updateData['branding'] = {
+                                        'schoolName': principal.name,
+                                        'logoUrl': photoUrl,
+                                        'primaryColor': widget.themeService.primaryColor.value,
+                                        'secondaryColor': widget.themeService.secondaryColor.value,
+                                        'accentColor': widget.themeService.primaryColor.value,
+                                        'textColor': widget.themeService.textColor.value,
+                                      };
+                                    }
                                   }
                                 } catch (e) {
+                                  // If upload fails, stop the update process
                                   if (context.mounted) {
+                                    setState(() {
+                                      _isLoading = false;
+                                    });
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(
-                                          'Error uploading photo: $e',
+                                          'Error uploading photo: $e. Please try again.',
                                         ),
-                                        backgroundColor: Colors.orange,
+                                        backgroundColor: Colors.red,
+                                        duration: const Duration(seconds: 5),
                                       ),
                                     );
                                   }
+                                  return; // Stop execution if upload fails
                                 }
                               }
 
