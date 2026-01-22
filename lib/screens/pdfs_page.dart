@@ -203,7 +203,7 @@ class _PDFsPageState extends State<PDFsPage> {
                       final pdfList = entry.value;
                       // Use className as key for expansion state since we group by className
                       final expansionKey = className;
-                      final isExpanded = _expandedClasses[expansionKey] ?? true;
+                      final isExpanded = _expandedClasses[expansionKey] ?? false; // Start collapsed
                       // Get classId from first PDF (for consistency)
                       final classId =
                           pdfList.first['classId']?.toString() ?? '';
@@ -215,7 +215,15 @@ class _PDFsPageState extends State<PDFsPage> {
                         isExpanded: isExpanded,
                         onToggle: () {
                           setState(() {
-                            _expandedClasses[expansionKey] = !isExpanded;
+                            // Accordion behavior: close others when opening one
+                            if (!isExpanded) {
+                              // Opening this one - close all others
+                              _expandedClasses.clear();
+                              _expandedClasses[expansionKey] = true;
+                            } else {
+                              // Closing this one
+                              _expandedClasses[expansionKey] = false;
+                            }
                           });
                         },
                         themeService: widget.themeService,
@@ -305,15 +313,29 @@ class _PDFsPageState extends State<PDFsPage> {
         final titleFromFileName = fileNameStr.isNotEmpty
             ? fileNameStr.replaceAll('.pdf', '')
             : 'Untitled PDF';
+        // Check for title in multiple fields: title, content (fallback), then fileName
         final title =
             schoolPdfsMap?['title']?.toString() ??
             data['title']?.toString() ??
+            data['content']?.toString() ?? // Use 'content' field as fallback for title
             titleFromFileName;
 
-        // Extract description
+        // Extract description - check multiple possible fields
         final description =
             schoolPdfsMap?['description']?.toString() ??
             data['description']?.toString() ??
+            '';
+        
+        // Extract function field (category/type)
+        final function =
+            schoolPdfsMap?['function']?.toString() ??
+            data['function']?.toString() ??
+            '';
+        
+        // Extract content field (for grouping)
+        final content =
+            schoolPdfsMap?['content']?.toString() ??
+            data['content']?.toString() ??
             '';
 
         // Extract class info - check multiple possible locations
@@ -377,6 +399,8 @@ class _PDFsPageState extends State<PDFsPage> {
           'pdfId': doc.id,
           'title': title,
           'description': description,
+          'function': function,
+          'content': content,
           'fileName':
               data['fileName']?.toString() ??
               data['originalFileName']?.toString() ??
@@ -458,6 +482,15 @@ class _PDFsPageState extends State<PDFsPage> {
       groupedPdfs.remove('Uncategorized');
     }
 
+    // Sort PDFs within each class group by uploadedAt (newest first)
+    groupedPdfs.forEach((className, pdfList) {
+      pdfList.sort((a, b) {
+        final aDate = _parseUploadedAt(a['uploadedAt']);
+        final bDate = _parseUploadedAt(b['uploadedAt']);
+        return bDate.compareTo(aDate); // Newest first
+      });
+    });
+
     // Sort classes by class number (extract number from className like "Class 5" -> 5)
     final sortedEntries = groupedPdfs.entries.toList();
     sortedEntries.sort((a, b) {
@@ -504,7 +537,10 @@ class _PDFsPageState extends State<PDFsPage> {
       final filtered = pdfList.where((pdf) {
         final title = pdf['title']?.toString().toLowerCase() ?? '';
         final description = pdf['description']?.toString().toLowerCase() ?? '';
-        return title.contains(searchLower) || description.contains(searchLower);
+        final function = pdf['function']?.toString().toLowerCase() ?? '';
+        return title.contains(searchLower) || 
+               description.contains(searchLower) ||
+               function.contains(searchLower);
       }).toList();
 
       if (filtered.isNotEmpty) {
@@ -644,6 +680,7 @@ class _ClassPDFSection extends StatefulWidget {
 
 class _ClassPDFSectionState extends State<_ClassPDFSection> {
   late bool _isExpanded;
+  final Map<String, bool> _expandedFunctions = {};
 
   @override
   void initState() {
@@ -659,39 +696,109 @@ class _ClassPDFSectionState extends State<_ClassPDFSection> {
     }
   }
 
+  // Group PDFs by content
+  Map<String, List<Map<String, dynamic>>> _groupByContent(
+    List<Map<String, dynamic>> pdfs,
+  ) {
+    final Map<String, List<Map<String, dynamic>>> groupedPdfs = {
+      'All': [], // PDFs without content
+    };
+
+    for (var pdf in pdfs) {
+      String content = pdf['content']?.toString().trim() ?? '';
+      
+      // If content is empty, try to get from title as fallback
+      if (content.isEmpty) {
+        content = pdf['title']?.toString().trim() ?? '';
+      }
+
+      if (content.isEmpty) {
+        groupedPdfs['All']!.add(pdf);
+      } else {
+        if (!groupedPdfs.containsKey(content)) {
+          groupedPdfs[content] = [];
+        }
+        groupedPdfs[content]!.add(pdf);
+      }
+    }
+
+    // Remove empty "All" group if it's empty
+    if (groupedPdfs['All']!.isEmpty) {
+      groupedPdfs.remove('All');
+    }
+
+    // Sort PDFs within each content group by uploadedAt (newest first)
+    groupedPdfs.forEach((content, pdfList) {
+      pdfList.sort((a, b) {
+        final aDate = _parseUploadedAt(a['uploadedAt']);
+        final bDate = _parseUploadedAt(b['uploadedAt']);
+        return bDate.compareTo(aDate); // Newest first
+      });
+    });
+
+    // Sort content alphabetically, but "All" goes first if it exists
+    final sortedEntries = groupedPdfs.entries.toList();
+    sortedEntries.sort((a, b) {
+      if (a.key == 'All') return -1;
+      if (b.key == 'All') return 1;
+      return a.key.compareTo(b.key);
+    });
+
+    // Convert back to map (maintain order)
+    final sortedMap = <String, List<Map<String, dynamic>>>{};
+    for (final entry in sortedEntries) {
+      sortedMap[entry.key] = entry.value;
+    }
+
+    return sortedMap;
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Group PDFs by content
+    final pdfsByContent = _groupByContent(widget.pdfs);
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: ExpansionTile(
         key: ValueKey('${widget.classId}_${widget.isExpanded}'),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        childrenPadding: EdgeInsets.zero,
         leading: Icon(
           widget.className == 'Uncategorized'
               ? Icons.folder_outlined
               : Icons.class_,
           color: widget.themeService.primaryColor,
+          size: 28,
         ),
         title: Text(
           widget.className,
           style: GoogleFonts.outfit(
-            fontSize: 18,
+            fontSize: 20,
             fontWeight: FontWeight.w600,
             color: widget.themeService.textColor,
           ),
         ),
-        subtitle: Text(
-          '${widget.pdfs.length} PDF${widget.pdfs.length != 1 ? 's' : ''}',
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            '${widget.pdfs.length} PDF${widget.pdfs.length != 1 ? 's' : ''}',
+            style: GoogleFonts.outfit(
+              fontSize: 14,
+              color: widget.themeService.textColor.withValues(alpha: 0.7),
+            ),
+          ),
         ),
         initiallyExpanded: _isExpanded,
         onExpansionChanged: (expanded) {
@@ -702,7 +809,7 @@ class _ClassPDFSectionState extends State<_ClassPDFSection> {
         },
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             child: widget.pdfs.isEmpty
                 ? Center(
                     child: Padding(
@@ -717,66 +824,179 @@ class _ClassPDFSectionState extends State<_ClassPDFSection> {
                       ),
                     ),
                   )
-                : GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: widget.isMobile
-                          ? 1
-                          : widget.isTablet
-                          ? 2
-                          : 3,
-                      crossAxisSpacing: 16,
-                      mainAxisSpacing: 16,
-                      childAspectRatio: widget.isMobile ? 2.5 : 1.2,
-                    ),
-                    itemCount: widget.pdfs.length,
-                    itemBuilder: (context, index) {
-                      final pdf = widget.pdfs[index];
-                      try {
-                        final pdfId = pdf['pdfId']?.toString() ?? '';
-                        final title =
-                            pdf['title']?.toString() ?? 'Untitled PDF';
-                        final description =
-                            pdf['description']?.toString() ?? '';
-                        final fileName = pdf['fileName']?.toString() ?? '';
-                        final uploadedAt = _parseUploadedAt(pdf['uploadedAt']);
+                : Column(
+                    children: pdfsByContent.entries.map((contentEntry) {
+                      final contentName = contentEntry.key;
+                      final contentPdfs = contentEntry.value;
+                      final contentKey = '${widget.classId}_$contentName';
+                      final isContentExpanded = _expandedFunctions[contentKey] ?? false;
 
-                        return _PDFCard(
-                          pdfId: pdfId,
-                          title: title,
-                          description: description,
-                          fileName: fileName,
-                          uploadedAt: uploadedAt,
-                          schoolId: widget.schoolId,
-                          themeService: widget.themeService,
-                          firestoreService: widget.firestoreService,
-                          isMobile: widget.isMobile,
-                        );
-                      } catch (e) {
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Error loading PDF',
-                                  style: GoogleFonts.outfit(
-                                    fontWeight: FontWeight.bold,
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: isContentExpanded 
+                              ? widget.themeService.primaryColor.withValues(alpha: 0.08)
+                              : widget.themeService.primaryColor.withValues(alpha: 0.03),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isContentExpanded
+                                ? widget.themeService.primaryColor.withValues(alpha: 0.3)
+                                : widget.themeService.primaryColor.withValues(alpha: 0.12),
+                            width: isContentExpanded ? 2 : 1.5,
+                          ),
+                          boxShadow: isContentExpanded
+                              ? [
+                                  BoxShadow(
+                                    color: widget.themeService.primaryColor.withValues(alpha: 0.1),
+                                    blurRadius: 6,
+                                    offset: const Offset(0, 2),
                                   ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '$e',
-                                  style: GoogleFonts.outfit(fontSize: 12),
+                                ]
+                              : [],
+                        ),
+                        child: ExpansionTile(
+                          key: ValueKey(contentKey),
+                          tilePadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                          childrenPadding: EdgeInsets.zero,
+                          leading: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: widget.themeService.primaryColor.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              Icons.description,
+                              color: widget.themeService.primaryColor,
+                              size: 22,
+                            ),
+                          ),
+                          title: Text(
+                            contentName,
+                            style: GoogleFonts.outfit(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: widget.themeService.textColor,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: widget.themeService.primaryColor.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '${contentPdfs.length} PDF${contentPdfs.length != 1 ? 's' : ''}',
+                                    style: GoogleFonts.outfit(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: widget.themeService.primaryColor,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
                           ),
-                        );
-                      }
-                    },
+                          initiallyExpanded: isContentExpanded,
+                          onExpansionChanged: (expanded) {
+                            setState(() {
+                              // Accordion behavior: close others when opening one
+                              if (expanded) {
+                                // Opening this one - close all others
+                                _expandedFunctions.clear();
+                                _expandedFunctions[contentKey] = true;
+                              } else {
+                                // Closing this one
+                                _expandedFunctions[contentKey] = false;
+                              }
+                            });
+                          },
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: const BorderRadius.only(
+                                  bottomLeft: Radius.circular(14),
+                                  bottomRight: Radius.circular(14),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: GridView.builder(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: widget.isMobile
+                                        ? 1
+                                        : widget.isTablet
+                                        ? 2
+                                        : 3,
+                                    crossAxisSpacing: widget.isMobile ? 12 : 18,
+                                    mainAxisSpacing: widget.isMobile ? 12 : 18,
+                                    childAspectRatio: widget.isMobile ? 3.8 : widget.isTablet ? 1.5 : 1.35,
+                                  ),
+                                itemCount: contentPdfs.length,
+                                itemBuilder: (context, index) {
+                                  final pdf = contentPdfs[index];
+                                  try {
+                                    final pdfId = pdf['pdfId']?.toString() ?? '';
+                                    final title =
+                                        pdf['title']?.toString() ?? 'Untitled PDF';
+                                    final description =
+                                        pdf['description']?.toString() ?? '';
+                                    final function =
+                                        pdf['function']?.toString() ?? '';
+                                    final fileName = pdf['fileName']?.toString() ?? '';
+                                    final uploadedAt = _parseUploadedAt(pdf['uploadedAt']);
+
+                                    return _PDFCard(
+                                      pdfId: pdfId,
+                                      title: title,
+                                      description: description,
+                                      function: function,
+                                      fileName: fileName,
+                                      uploadedAt: uploadedAt,
+                                      schoolId: widget.schoolId,
+                                      themeService: widget.themeService,
+                                      firestoreService: widget.firestoreService,
+                                      isMobile: widget.isMobile,
+                                    );
+                                  } catch (e) {
+                                    return Card(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Error loading PDF',
+                                              style: GoogleFonts.outfit(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              '$e',
+                                              style: GoogleFonts.outfit(fontSize: 12),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
                   ),
           ),
         ],
@@ -790,6 +1010,7 @@ class _PDFCard extends StatelessWidget {
   final String pdfId;
   final String title;
   final String description;
+  final String function;
   final String fileName;
   final DateTime uploadedAt;
   final String schoolId;
@@ -801,6 +1022,7 @@ class _PDFCard extends StatelessWidget {
     required this.pdfId,
     required this.title,
     required this.description,
+    required this.function,
     required this.fileName,
     required this.uploadedAt,
     required this.schoolId,
@@ -811,6 +1033,19 @@ class _PDFCard extends StatelessWidget {
 
   String _formatDate(DateTime date) {
     return '${date.day}/${date.month}/${date.year}';
+  }
+
+  Color _getFunctionColor(String function, ThemeService themeService) {
+    final func = function.toLowerCase();
+    if (func.contains('concept')) {
+      return const Color(0xFF4A90E2); // Light blue
+    } else if (func.contains('problem')) {
+      return const Color(0xFF5B6BCE); // Darker blue/purple
+    } else if (func.contains('solution')) {
+      return const Color(0xFF6BCE5B); // Green
+    } else {
+      return themeService.primaryColor;
+    }
   }
 
   Future<void> _viewPDF(BuildContext context) async {
@@ -871,57 +1106,86 @@ class _PDFCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cardPadding = isMobile ? 8.0 : 20.0;
+    
     return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: 3,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: InkWell(
         onTap: () => _viewPDF(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(cardPadding),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
+              // Only show icon on desktop/tablet, not on mobile
+              if (!isMobile) ...[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: themeService.primaryColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.picture_as_pdf,
+                    color: themeService.primaryColor,
+                    size: 36,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              // Title row with function badge
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: themeService.primaryColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Icon(
-                      Icons.picture_as_pdf,
-                      color: themeService.primaryColor,
-                      size: 32,
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: GoogleFonts.outfit(
+                        fontSize: isMobile ? 15 : 19,
+                        fontWeight: FontWeight.w600,
+                        color: themeService.textColor,
+                        height: isMobile ? 1.15 : 1.3,
+                      ),
+                      maxLines: isMobile ? 2 : 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (function.isNotEmpty) ...[
+                    SizedBox(width: isMobile ? 6 : 10),
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isMobile ? 8 : 12,
+                        vertical: isMobile ? 3 : 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _getFunctionColor(function, themeService),
+                        borderRadius: BorderRadius.circular(8),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _getFunctionColor(function, themeService).withValues(alpha: 0.3),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        function,
+                        style: GoogleFonts.outfit(
+                          fontSize: isMobile ? 10 : 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                title,
-                style: GoogleFonts.outfit(
-                  fontSize: isMobile ? 16 : 18,
-                  fontWeight: FontWeight.w600,
-                  color: themeService.textColor,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (description.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  style: GoogleFonts.outfit(
-                    fontSize: 12,
-                    color: themeService.textColor.withValues(alpha: 0.6),
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              const SizedBox(height: 12),
+              SizedBox(height: isMobile ? 6 : 12),
+              // Footer row
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -929,27 +1193,14 @@ class _PDFCard extends StatelessWidget {
                     child: Text(
                       'Uploaded: ${_formatDate(uploadedAt)}',
                       style: GoogleFonts.outfit(
-                        fontSize: 12,
-                        color: themeService.textColor.withValues(alpha: 0.6),
+                        fontSize: isMobile ? 10 : 13,
+                        fontWeight: FontWeight.w500,
+                        color: themeService.textColor.withValues(alpha: 0.7),
                       ),
                       overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
                     ),
                   ),
-                  if (fileName.isNotEmpty)
-                    Flexible(
-                      child: Text(
-                        fileName.length > 20
-                            ? '${fileName.substring(0, 20)}...'
-                            : fileName,
-                        style: GoogleFonts.outfit(
-                          fontSize: 11,
-                          color: themeService.textColor.withValues(alpha: 0.5),
-                          fontStyle: FontStyle.italic,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                      ),
-                    ),
                 ],
               ),
             ],

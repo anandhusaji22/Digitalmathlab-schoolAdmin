@@ -533,12 +533,13 @@ exports.editPDF = functions.https
                     });
                 }
 
-                // Footer: Name (centered at bottom)
+                // Footer: Name (right-aligned at bottom)
                 const footerY = 30;
                 const footerFontSize = 12;
                 const footerTextWidth = name.trim().length * (footerFontSize * 0.6);
+                const footerRightMargin = 20; // Margin from right edge
                 page.drawText(name.trim(), {
-                    x: (pageWidth - footerTextWidth) / 2,
+                    x: pageWidth - footerTextWidth - footerRightMargin,
                     y: footerY - footerFontSize / 2,
                     size: footerFontSize,
                     color: rgb(0, 0, 0),
@@ -587,54 +588,7 @@ exports.editPDF = functions.https
             });
         }
 
-        // Add logo to all pages (if provided separately)
-        if (logoBase64) {
-            try {
-                const logoBytes = Buffer.from(logoBase64, 'base64');
-                let logoImage;
-
-                try {
-                    logoImage = await pdfDoc.embedPng(logoBytes);
-                } catch (e) {
-                    logoImage = await pdfDoc.embedJpg(logoBytes);
-                }
-
-                const logoDims = logoImage.scale(0.2);
-                const position = logoPosition || 'top-right';
-
-                pages.forEach((page) => {
-                    const {
-                        width: pageWidth,
-                        height: pageHeight
-                    } = page.getSize();
-                    let x = 0;
-                    let y = 0;
-
-                    if (position === 'top-left') {
-                        x = 20;
-                        y = pageHeight - logoDims.height - 20;
-                    } else if (position === 'top-right') {
-                        x = pageWidth - logoDims.width - 20;
-                        y = pageHeight - logoDims.height - 20;
-                    } else if (position === 'bottom-left') {
-                        x = 20;
-                        y = 20;
-                    } else if (position === 'bottom-right') {
-                        x = pageWidth - logoDims.width - 20;
-                        y = 20;
-                    }
-
-                    page.drawImage(logoImage, {
-                        x: x,
-                        y: y,
-                        width: logoDims.width,
-                        height: logoDims.height,
-                    });
-                });
-            } catch (error) {
-                console.error('Error adding logo:', error);
-            }
-        }
+   
 
         // Save the modified PDF
         const modifiedPdfBytes = await pdfDoc.save();
@@ -732,21 +686,11 @@ exports.editPDF = functions.https
                 },
             });
             console.log(`✅ PDF uploaded to storage`);
-
-            // ✅ FIX: Generate signed URL (v4) instead of makePublic()
-            // This works with Uniform Bucket-Level Access enabled
-            // Signed URLs are secure and don't require object-level ACL permissions
-            // Note: Max expiration is 7 days (604800 seconds) for signed URLs
-            const [signedUrl] = await file.getSignedUrl({
-                action: 'read',
-                expires: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days (max allowed)
-                version: 'v4',
-            });
-            console.log(`✅ Generated signed URL (v4) for PDF`);
             
-            // Use signed URL as the public URL
-            publicUrl = signedUrl;
-            console.log(`✅ PDF accessible via signed URL`);
+            // ✅ FIX: Don't generate signed URL here - just store the path
+            // Signed URLs can be generated on-demand later when needed
+            // This avoids permission issues and keeps the function simple
+            publicUrl = null; // URL will be generated on-demand from storagePath
         } catch (error) {
             console.error(`❌ Error uploading PDF:`, error);
             console.error(`❌ Bucket name: ${uploadBucket?.name}`);

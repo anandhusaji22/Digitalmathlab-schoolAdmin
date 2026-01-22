@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'web_history_helper_stub.dart' if (dart.library.html) 'web_history_helper.dart';
 import '../screens/login_page.dart';
 import '../screens/signup_page.dart';
 import '../screens/dashboard_page.dart';
@@ -326,6 +328,26 @@ class AppRouter {
 extension AppRouterExtension on BuildContext {
   // Navigation helper methods
   void goToLogin() => go(AppRouter.login);
+
+  // Replace current route with login (prevents back navigation)
+  void replaceToLogin() {
+    // For web: Force a full page reload to start fresh
+    // This ensures logout behaves like a new page load and prevents back navigation
+    if (kIsWeb) {
+      // Force page reload to login page - this clears everything and starts fresh
+      reloadPage('/');
+      return;
+    }
+    
+    // For mobile/desktop: Clear navigation stack by popping all routes
+    // This ensures we're at the root of the navigation stack
+    while (canPop()) {
+      pop();
+    }
+    // Now navigate to login - this will be the only route in the stack
+    // Using go() after clearing the stack ensures no back navigation to authenticated pages
+    go(AppRouter.login);
+  }
 
   void goToSignup() => go(AppRouter.signup);
 

@@ -2093,27 +2093,39 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
   }
 
   Widget _buildTimeSpentByClassCard() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < 600;
+    final isTablet = screenWidth >= 600 && screenWidth < 1024;
+    final padding = isMobile ? 12.0 : 16.0;
+    final fontSize = isMobile ? 16.0 : isTablet ? 17.0 : 18.0;
+    final iconSize = isMobile ? 18.0 : 20.0;
+    final spacing = isMobile ? 6.0 : 8.0;
+
     if (_loadingClassTime) {
       return Card(
         elevation: 2,
         child: Padding(
-          padding: const EdgeInsets.all(16.0),
+          padding: EdgeInsets.all(padding),
           child: Column(
             children: [
               Row(
                 children: [
-                  Icon(Icons.class_, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Time Spent by Class (Last 30 Days)',
-                    style: GoogleFonts.outfit(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
+                  Icon(Icons.class_, size: iconSize),
+                  SizedBox(width: spacing),
+                  Flexible(
+                    child: Text(
+                      'Time Spent by Class (Last 30 Days)',
+                      style: GoogleFonts.outfit(
+                        fontSize: fontSize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: isMobile ? 12 : 16),
               Center(
                 child: LoadingWidget(
                   color: widget.themeService.primaryColor,
@@ -2129,27 +2141,31 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
       return Card(
         elevation: 2,
         child: Padding(
-          padding: const EdgeInsets.all(16.0),
+          padding: EdgeInsets.all(padding),
           child: Column(
             children: [
               Row(
                 children: [
-                  Icon(Icons.class_, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Time Spent by Class (Last 30 Days)',
-                    style: GoogleFonts.outfit(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
+                  Icon(Icons.class_, size: iconSize),
+                  SizedBox(width: spacing),
+                  Flexible(
+                    child: Text(
+                      'Time Spent by Class (Last 30 Days)',
+                      style: GoogleFonts.outfit(
+                        fontSize: fontSize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: isMobile ? 12 : 16),
               Text(
                 'No time spent data available by class',
                 style: GoogleFonts.outfit(
-                  fontSize: 14,
+                  fontSize: isMobile ? 13 : 14,
                   color: Colors.grey.shade600,
                 ),
               ),
@@ -2211,7 +2227,7 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
     return Card(
       elevation: 2,
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: EdgeInsets.all(padding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2219,26 +2235,37 @@ class _AdminAnalyticsDashboardState extends State<AdminAnalyticsDashboard>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.class_, size: 20),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Time Spent by Class',
-                      style: GoogleFonts.outfit(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                Flexible(
+                  child: Row(
+                    children: [
+                      Icon(Icons.class_, size: iconSize),
+                      SizedBox(width: spacing),
+                      Flexible(
+                        child: Text(
+                          'Time Spent by Class',
+                          style: GoogleFonts.outfit(
+                            fontSize: fontSize,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade800,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                Text(
-                  totalDisplay,
-                  style: GoogleFonts.outfit(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey.shade700,
+                Flexible(
+                  child: Text(
+                    totalDisplay,
+                    style: GoogleFonts.outfit(
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade700,
+                    ),
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],

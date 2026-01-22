@@ -207,7 +207,7 @@ class AppSidebar extends StatelessWidget {
                         final authService = AuthService();
                         await authService.signOut();
                         if (context.mounted) {
-                          context.goToLogin();
+                          context.replaceToLogin();
                         }
                       },
                       borderRadius: BorderRadius.circular(8),

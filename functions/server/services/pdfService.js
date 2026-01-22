@@ -222,9 +222,10 @@ function addFooter(pdfDoc, name) {
             width: pageWidth
         } = page.getSize();
         const footerTextWidth = name.trim().length * (FOOTER.FONT_SIZE * 0.6);
+        const footerRightMargin = 20; // Margin from right edge
 
         page.drawText(name.trim(), {
-            x: (pageWidth - footerTextWidth) / 2,
+            x: pageWidth - footerTextWidth - footerRightMargin,
             y: FOOTER.Y_OFFSET - FOOTER.FONT_SIZE / 2,
             size: FOOTER.FONT_SIZE,
             color: rgb(0, 0, 0),

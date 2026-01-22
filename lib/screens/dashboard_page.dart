@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_sidebar.dart';
 import '../services/theme_service.dart';
@@ -15,6 +16,7 @@ import '../router/app_router.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/add_edit_teacher_dialog.dart';
 import '../widgets/add_edit_student_dialog.dart';
+import 'dart:io';
 
 class DashboardPage extends StatefulWidget {
   final ThemeService themeService;
@@ -245,6 +247,274 @@ class _DashboardPageState extends State<DashboardPage> {
         // Navigate to teachers page
         context.goToTeachers(widget.schoolId);
         break;
+    }
+  }
+
+  // Helper method to extract class number from class name or ID
+  String _extractClassNumber(String text) {
+    // Try to extract number from "Class X" format
+    final classMatch = RegExp(r'Class\s+(\d+)', caseSensitive: false).firstMatch(text);
+    if (classMatch != null) {
+      return classMatch.group(1) ?? '999';
+    }
+    
+    // Try to extract number from classId format like "class_5" or "class_10"
+    final idMatch = RegExp(r'class[_\s]*(\d+)', caseSensitive: false).firstMatch(text);
+    if (idMatch != null) {
+      return idMatch.group(1) ?? '999';
+    }
+    
+    // Try to find any number in the text
+    final numberMatch = RegExp(r'(\d+)').firstMatch(text);
+    if (numberMatch != null) {
+      return numberMatch.group(1) ?? '999';
+    }
+    
+    // Default to 999 if no number found (will sort to end)
+    return '999';
+  }
+
+  Future<void> _showAllowedClassesDialog(BuildContext context) async {
+    try {
+      // Show loading dialog first
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+
+      // Get school to get current plan
+      final school = await widget.firestoreService.getSchool(widget.schoolId);
+      if (school == null || school.currentPlan.planId.isEmpty) {
+        if (context.mounted) {
+          Navigator.of(context).pop(); // Close loading dialog
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No plan found for this school.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Get plan document
+      final plan = await widget.firestoreService.getPlan(school.currentPlan.planId);
+      if (plan == null || plan.allowedClassIds.isEmpty) {
+        if (context.mounted) {
+          Navigator.of(context).pop(); // Close loading dialog
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No allowed classes found in your plan.'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Get all classes for the school
+      final classesSnapshot = await widget.firestoreService
+          .getClasses(widget.schoolId)
+          .first;
+
+      // Create a map of existing classes by ID for quick lookup
+      final existingClassesMap = <String, ClassModel>{};
+      for (var classModel in classesSnapshot) {
+        existingClassesMap[classModel.classId] = classModel;
+      }
+
+      // Build list of allowed classes with display names
+      final allowedClasses = <Map<String, String>>[];
+
+      for (var classId in plan.allowedClassIds) {
+        if (existingClassesMap.containsKey(classId)) {
+          final classModel = existingClassesMap[classId]!;
+          allowedClasses.add({
+            'id': classId,
+            'name': classModel.className.isNotEmpty
+                ? classModel.className
+                : classModel.classNumber > 0
+                    ? 'Class ${classModel.classNumber}'
+                    : classId,
+            'number': classModel.classNumber > 0
+                ? classModel.classNumber.toString()
+                : _extractClassNumber(classModel.className.isNotEmpty
+                    ? classModel.className
+                    : classId),
+          });
+        } else {
+          // Class ID exists in plan but not created yet
+          final classNumber = classId.replaceAll('class_', '').replaceAll('_', ' ');
+          final displayName = classNumber.isNotEmpty &&
+                  RegExp(r'^\d+$').hasMatch(classNumber)
+              ? 'Class $classNumber'
+              : classId.replaceAll('_', ' ').split(' ').map((word) =>
+                      word.isEmpty
+                          ? ''
+                          : word[0].toUpperCase() + word.substring(1)).join(' ');
+          allowedClasses.add({
+            'id': classId,
+            'name': displayName,
+            'number': classNumber.isNotEmpty && RegExp(r'^\d+$').hasMatch(classNumber)
+                ? classNumber
+                : _extractClassNumber(displayName),
+          });
+        }
+      }
+
+      // Sort classes by class number (numerically)
+      allowedClasses.sort((a, b) {
+        final numA = int.tryParse(a['number'] ?? '999') ?? 999;
+        final numB = int.tryParse(b['number'] ?? '999') ?? 999;
+        return numA.compareTo(numB);
+      });
+
+      if (context.mounted) {
+        Navigator.of(context).pop(); // Close loading dialog
+
+        // Show the allowed classes dialog
+        showDialog(
+          context: context,
+          builder: (dialogContext) {
+            final screenSize = MediaQuery.of(dialogContext).size;
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(
+                    Icons.school,
+                    color: widget.themeService.primaryColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Allowed Classes',
+                      style: GoogleFonts.outfit(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                        color: widget.themeService.textColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: screenSize.width * 0.8,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: screenSize.height * 0.6,
+                  ),
+                  child: allowedClasses.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.info_outline,
+                                  size: 48,
+                                  color: Colors.grey.shade400,
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'No allowed classes found',
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 16,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          shrinkWrap: true,
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: allowedClasses.length,
+                          itemBuilder: (context, index) {
+                            final classInfo = allowedClasses[index];
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: widget.themeService.primaryColor
+                                    .withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: widget.themeService.primaryColor
+                                      .withValues(alpha: 0.3),
+                                  width: 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: widget.themeService.primaryColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '${index + 1}',
+                                        style: GoogleFonts.outfit(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      classInfo['name'] ?? classInfo['id'] ?? '',
+                                      style: GoogleFonts.outfit(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w500,
+                                        color: widget.themeService.textColor,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(
+                    'Close',
+                    style: GoogleFonts.outfit(
+                      color: widget.themeService.primaryColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        Navigator.of(context).pop(); // Close loading dialog if still open
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error loading allowed classes: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
@@ -582,6 +852,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                           isMobile: true,
                                           primaryColor:
                                               widget.themeService.primaryColor,
+                                          onTap: () {
+                                            context.goToTeachers(widget.schoolId);
+                                          },
                                         ),
                                         _OverviewStatCardFigma(
                                           title: 'Students',
@@ -590,6 +863,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                           isMobile: true,
                                           primaryColor:
                                               widget.themeService.primaryColor,
+                                                 onTap: () {
+                                                  context.goToStudents(widget.schoolId);
+                                                },
                                         ),
                                         _OverviewStatCardFigma(
                                           title: 'Active Sessions',
@@ -606,6 +882,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                           isMobile: true,
                                           primaryColor:
                                               widget.themeService.primaryColor,
+                                          onTap: () {
+                                            _showAllowedClassesDialog(context);
+                                          },
                                         ),
                                       ],
                                     );
@@ -624,6 +903,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 primaryColor: widget
                                                     .themeService
                                                     .primaryColor,
+                                                onTap: () {
+                                                  context.goToTeachers(widget.schoolId);
+                                                },
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -636,6 +918,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 primaryColor: widget
                                                     .themeService
                                                     .primaryColor,
+                                                onTap: () {
+                                                  context.goToStudents(widget.schoolId);
+                                                },
                                               ),
                                             ),
                                           ],
@@ -665,6 +950,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 primaryColor: widget
                                                     .themeService
                                                     .primaryColor,
+                                                onTap: () {
+                                                  _showAllowedClassesDialog(context);
+                                                },
                                               ),
                                             ),
                                           ],
@@ -696,6 +984,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 primaryColor: widget
                                                     .themeService
                                                     .primaryColor,
+                                                onTap: () {
+                                                  context.goToTeachers(widget.schoolId);
+                                                },
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -708,6 +999,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 primaryColor: widget
                                                     .themeService
                                                     .primaryColor,
+                                                onTap: () {
+                                                  context.goToStudents(widget.schoolId);
+                                                },
                                               ),
                                             ),
                                             SizedBox(width: spacing),
@@ -733,6 +1027,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 primaryColor: widget
                                                     .themeService
                                                     .primaryColor,
+                                                onTap: () {
+                                                  _showAllowedClassesDialog(context);
+                                                },
                                               ),
                                             ),
                                           ],
@@ -954,30 +1251,35 @@ class _DashboardPageState extends State<DashboardPage> {
                   ? (daysPassed / totalDuration).clamp(0.0, 1.0)
                   : 0.0;
 
-              return Container(
-                width: double.infinity,
-                constraints: BoxConstraints(
-                  minHeight: isMobile || isTablet ? 0 : 248,
-                  maxHeight: isMobile || isTablet ? double.infinity : 260,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: widget.themeService.primaryColor.withValues(
-                      alpha: 0.3,
-                    ),
-                    width: 1,
+              return InkWell(
+                onTap: () {
+                  context.goToPlans(widget.schoolId);
+                },
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: double.infinity,
+                  constraints: BoxConstraints(
+                    minHeight: isMobile || isTablet ? 0 : 248,
+                    maxHeight: isMobile || isTablet ? double.infinity : 260,
                   ),
-                ),
-                padding: EdgeInsets.all(
-                  isMobile
-                      ? 16
-                      : isTablet
-                      ? 20
-                      : 22,
-                ),
-                child: Column(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: widget.themeService.primaryColor.withValues(
+                        alpha: 0.3,
+                      ),
+                      width: 1,
+                    ),
+                  ),
+                  padding: EdgeInsets.all(
+                    isMobile
+                        ? 16
+                        : isTablet
+                        ? 20
+                        : 22,
+                  ),
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1216,6 +1518,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     ),
                   ],
                 ),
+                  ),
               );
             },
           );
@@ -1255,28 +1558,33 @@ class _DashboardPageState extends State<DashboardPage> {
         }
 
         final principal = snapshot.data!.first;
-        return Container(
-          width: double.infinity,
-          constraints: BoxConstraints(
-            minHeight: isMobile || isTablet ? 0 : 248,
-            maxHeight: isMobile || isTablet ? double.infinity : 260,
-          ),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: widget.themeService.primaryColor.withValues(alpha: 0.3),
-              width: 1,
+        return InkWell(
+          onTap: () {
+            _showPrincipalDialog(context, principal);
+          },
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: double.infinity,
+            constraints: BoxConstraints(
+              minHeight: isMobile || isTablet ? 0 : 248,
+              maxHeight: isMobile || isTablet ? double.infinity : 260,
             ),
-          ),
-          padding: EdgeInsets.all(
-            isMobile
-                ? 16
-                : isTablet
-                ? 20
-                : 22,
-          ),
-          child: Column(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: widget.themeService.primaryColor.withValues(alpha: 0.3),
+                width: 1,
+              ),
+            ),
+            padding: EdgeInsets.all(
+              isMobile
+                  ? 16
+                  : isTablet
+                  ? 20
+                  : 22,
+            ),
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1286,7 +1594,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   Icon(Icons.shield, size: 20, color: Colors.black),
                   const SizedBox(width: 8),
                   Text(
-                    'Admin Profile',
+                    'Principal Profile',
                     style: GoogleFonts.outfit(
                       fontSize: isMobile
                           ? 18
@@ -1475,6 +1783,421 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ],
           ),
+            ),
+        );
+      },
+    );
+  }
+
+  void _showPrincipalDialog(BuildContext context, Principal principal) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        final screenSize = MediaQuery.of(dialogContext).size;
+        return AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                Icons.person,
+                color: widget.themeService.primaryColor,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Principal Profile',
+                  style: GoogleFonts.outfit(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                    color: widget.themeService.textColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: screenSize.width * 0.8,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Photo
+                CircleAvatar(
+                  radius: 60,
+                  backgroundColor: widget.themeService.primaryColor,
+                  backgroundImage: principal.branding?.logoUrl != null
+                      ? NetworkImage(principal.branding!.logoUrl!)
+                      : null,
+                  child: principal.branding?.logoUrl == null
+                      ? Text(
+                          principal.name.isNotEmpty
+                              ? principal.name[0].toUpperCase()
+                              : 'P',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 48,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(height: 24),
+                // Name
+                Text(
+                  principal.name,
+                  style: GoogleFonts.outfit(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w600,
+                    color: widget.themeService.textColor,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // Phone
+                if (principal.phone != null && principal.phone!.isNotEmpty) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.phone,
+                        size: 20,
+                        color: Colors.grey.shade600,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        principal.phone!,
+                        style: GoogleFonts.outfit(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w400,
+                          color: widget.themeService.textColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Email
+                if (principal.email != null && principal.email!.isNotEmpty) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.email,
+                        size: 20,
+                        color: Colors.grey.shade600,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          principal.email!,
+                          style: GoogleFonts.outfit(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w400,
+                            color: widget.themeService.textColor,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(
+                'Close',
+                style: GoogleFonts.outfit(
+                  color: Colors.grey.shade600,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _showEditPrincipalDialog(context, principal);
+              },
+              icon: const Icon(Icons.edit, size: 18),
+              label: const Text('Edit'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: widget.themeService.primaryColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _showEditPrincipalDialog(BuildContext context, Principal principal) {
+    final _nameController = TextEditingController(text: principal.name);
+    final _emailController = TextEditingController(text: principal.email ?? '');
+    final _phoneController = TextEditingController(text: principal.phone ?? '');
+    final _formKey = GlobalKey<FormState>();
+    final ImagePicker _picker = ImagePicker();
+    String? _selectedPhotoPath;
+    bool _isLoading = false;
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(
+                    Icons.edit,
+                    color: widget.themeService.primaryColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Edit Principal',
+                      style: GoogleFonts.outfit(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                        color: widget.themeService.textColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: Form(
+                key: _formKey,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Photo Section
+                      GestureDetector(
+                        onTap: () async {
+                          try {
+                            final XFile? image = await _picker.pickImage(
+                              source: ImageSource.gallery,
+                              maxWidth: 512,
+                              maxHeight: 512,
+                              imageQuality: 85,
+                            );
+
+                            if (image != null) {
+                              setState(() {
+                                _selectedPhotoPath = image.path;
+                              });
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Error picking image: $e'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        child: CircleAvatar(
+                          radius: 60,
+                          backgroundColor: widget.themeService.primaryColor,
+                          backgroundImage: _selectedPhotoPath != null
+                              ? FileImage(File(_selectedPhotoPath!))
+                              : principal.branding?.logoUrl != null
+                                  ? NetworkImage(principal.branding!.logoUrl!)
+                                  : null,
+                          child: _selectedPhotoPath == null &&
+                                  principal.branding?.logoUrl == null
+                              ? Text(
+                                  principal.name.isNotEmpty
+                                      ? principal.name[0].toUpperCase()
+                                      : 'P',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 48,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Tap to change photo',
+                        style: GoogleFonts.outfit(
+                          fontSize: 12,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      // Name Field
+                      TextFormField(
+                        controller: _nameController,
+                        decoration: InputDecoration(
+                          labelText: 'Name',
+                          prefixIcon: const Icon(Icons.person),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Please enter a name';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      // Email Field
+                      TextFormField(
+                        controller: _emailController,
+                        decoration: InputDecoration(
+                          labelText: 'Email',
+                          prefixIcon: const Icon(Icons.email),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        keyboardType: TextInputType.emailAddress,
+                      ),
+                      const SizedBox(height: 16),
+                      // Phone Field
+                      TextFormField(
+                        controller: _phoneController,
+                        decoration: InputDecoration(
+                          labelText: 'Phone',
+                          prefixIcon: const Icon(Icons.phone),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        keyboardType: TextInputType.phone,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: _isLoading
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(),
+                  child: Text(
+                    'Cancel',
+                    style: GoogleFonts.outfit(
+                      color: Colors.grey.shade600,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                ElevatedButton.icon(
+                  onPressed: _isLoading
+                      ? null
+                      : () async {
+                          if (_formKey.currentState!.validate()) {
+                            setState(() {
+                              _isLoading = true;
+                            });
+
+                            try {
+                              Map<String, dynamic> updateData = {
+                                'name': _nameController.text.trim(),
+                                'email': _emailController.text.trim().isEmpty
+                                    ? null
+                                    : _emailController.text.trim(),
+                                'phone': _phoneController.text.trim().isEmpty
+                                    ? null
+                                    : _phoneController.text.trim(),
+                              };
+
+                              // Upload photo if selected
+                              if (_selectedPhotoPath != null) {
+                                try {
+                                  final file = File(_selectedPhotoPath!);
+                                  final imageBytes = await file.readAsBytes();
+                                  final photoUrl = await widget.firestoreService
+                                      .uploadLogo(
+                                    widget.schoolId,
+                                    imageBytes: imageBytes,
+                                    mimeType: 'image/png',
+                                  );
+                                  // Store photo URL in branding or add photoUrl field
+                                  updateData['photoUrl'] = photoUrl;
+                                  // Also update branding if it exists
+                                  if (principal.branding != null) {
+                                    updateData['branding'] = {
+                                      ...principal.branding!.toMap(),
+                                      'logoUrl': photoUrl,
+                                    };
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Error uploading photo: $e',
+                                        ),
+                                        backgroundColor: Colors.orange,
+                                      ),
+                                    );
+                                  }
+                                }
+                              }
+
+                              await widget.firestoreService.updatePrincipal(
+                                widget.schoolId,
+                                principal.principalId,
+                                updateData,
+                              );
+
+                              if (context.mounted) {
+                                Navigator.of(dialogContext).pop();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Principal updated successfully'),
+                                    backgroundColor: Colors.green,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                setState(() {
+                                  _isLoading = false;
+                                });
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Error updating principal: $e'),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
+                            }
+                          }
+                        },
+                  icon: _isLoading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                          ),
+                        )
+                      : const Icon(Icons.save, size: 18),
+                  label: Text(_isLoading ? 'Saving...' : 'Save'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: widget.themeService.primaryColor,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -1676,6 +2399,7 @@ class _OverviewStatCardFigma extends StatelessWidget {
   final IconData icon;
   final bool isMobile;
   final Color primaryColor;
+  final VoidCallback? onTap;
 
   const _OverviewStatCardFigma({
     required this.title,
@@ -1683,6 +2407,7 @@ class _OverviewStatCardFigma extends StatelessWidget {
     required this.icon,
     this.isMobile = false,
     required this.primaryColor,
+    this.onTap,
   });
 
   @override
@@ -1698,7 +2423,7 @@ class _OverviewStatCardFigma extends StatelessWidget {
     final horizontalPadding = isMobile ? 16.0 : 28.0;
     final verticalPadding = isMobile ? 14.0 : 18.0;
 
-    return Container(
+    Widget cardContent = Container(
       width: cardWidth,
       height: cardHeight,
       decoration: ShapeDecoration(
@@ -1764,6 +2489,17 @@ class _OverviewStatCardFigma extends StatelessWidget {
         ],
       ),
     );
+
+    // Make card clickable if onTap is provided
+    if (onTap != null) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: cardContent,
+      );
+    }
+
+    return cardContent;
   }
 }
 

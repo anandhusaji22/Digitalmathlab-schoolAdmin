@@ -58,6 +58,25 @@ class _SettingsPageState extends State<SettingsPage> {
       );
 
       if (image != null) {
+        // Validate that the file is PNG only
+        final fileName = image.name.toLowerCase();
+        final mimeType = image.mimeType?.toLowerCase() ?? '';
+        final isPng = fileName.endsWith('.png') || 
+                      mimeType == 'image/png';
+        
+        if (!isPng) {
+          // Reject non-PNG files
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Only PNG files are allowed for logo upload. Please select a PNG file.'),
+              backgroundColor: Colors.red,
+              duration: Duration(seconds: 4),
+            ),
+          );
+          return;
+        }
+
         // Show loading dialog
         if (!mounted) return;
         showDialog(
@@ -80,7 +99,7 @@ class _SettingsPageState extends State<SettingsPage> {
             if (kIsWeb) {
               // On web, read bytes from XFile
               imageBytes = await image.readAsBytes();
-              contentType = image.mimeType ?? 'image/png';
+              contentType = 'image/png'; // Force PNG content type
               downloadUrl = await widget.firestoreService.uploadLogo(
                 widget.schoolId,
                 imageBytes: imageBytes,
@@ -89,7 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
             } else {
               // On mobile/desktop, use file path
               imageBytes = await image.readAsBytes();
-              contentType = image.mimeType ?? 'image/png';
+              contentType = 'image/png'; // Force PNG content type
               downloadUrl = await widget.firestoreService.uploadLogo(
                 widget.schoolId,
                 imagePath: image.path,
@@ -741,8 +760,7 @@ int skippedCount = 0;
                   child: Column(
                     children: [
                       Container(
-                        width: 120,
-                        height: 120,
+              
                         decoration: BoxDecoration(
                           color: Colors.grey.shade200,
                           borderRadius: BorderRadius.circular(12),
@@ -756,8 +774,7 @@ int skippedCount = 0;
                                 borderRadius: BorderRadius.circular(10),
                                 child: WebSafeImage(
                                   imagePath: _selectedLogoPath,
-                                  width: 120,
-                                  height: 120,
+                         
                                   fit: BoxFit.cover,
                                   placeholder: Icon(
                                     Icons.school,
@@ -1096,15 +1113,17 @@ int skippedCount = 0;
                       if (widget.themeService.logoPath != null)
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: WebSafeImage(
-                            imagePath: widget.themeService.logoPath,
-                            width: 60,
-                            height: 60,
-                            fit: BoxFit.cover,
-                            placeholder: const Icon(
-                              Icons.school,
-                              size: 60,
-                              color: Colors.white,
+                          child: SizedBox(
+                            width: 80,
+                            height: 80,
+                            child: WebSafeImage(
+                              imagePath: widget.themeService.logoPath,
+                              fit: BoxFit.contain,
+                              placeholder: const Icon(
+                                Icons.school,
+                                size: 40,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         )

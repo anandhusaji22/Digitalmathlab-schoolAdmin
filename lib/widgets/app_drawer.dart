@@ -36,15 +36,16 @@ class AppDrawer extends StatelessWidget {
                 themeService.logoPath != null
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: WebSafeImage(
-                          imagePath: themeService.logoPath,
-                          width: 48,
-                          height: 48,
-                          fit: BoxFit.cover,
-                          placeholder: const Icon(
-                            Icons.school,
-                            size: 48,
-                            color: Colors.white,
+                        child: SizedBox(
+                        height: 65,
+                          child: WebSafeImage(
+                            imagePath: themeService.logoPath,
+                            fit: BoxFit.contain,
+                            placeholder: const Icon(
+                              Icons.school,
+                              size: 40,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       )
@@ -152,7 +153,7 @@ class AppDrawer extends StatelessWidget {
               final authService = AuthService();
               await authService.signOut();
               if (context.mounted) {
-                context.goToLogin();
+                context.replaceToLogin();
               }
             },
           ),
