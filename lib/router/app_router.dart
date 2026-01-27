@@ -5,20 +5,17 @@ import 'web_history_helper_stub.dart' if (dart.library.html) 'web_history_helper
 import '../screens/login_page.dart';
 import '../screens/signup_page.dart';
 import '../screens/dashboard_page.dart';
-import '../screens/teachers_page.dart';
 import '../screens/students_page.dart';
 import '../screens/classes_page.dart';
 import '../screens/transactions_page.dart';
 import '../screens/settings_page.dart';
 import '../screens/plan_details_page.dart';
-import '../screens/add_edit_teacher_page.dart';
-import '../screens/add_edit_student_page.dart';
 import '../screens/admin_analytics_dashboard.dart';
 import '../screens/attendance_page.dart';
 import '../screens/pdfs_page.dart';
 import '../services/theme_service.dart';
 import '../services/firestore_service.dart';
-import 'async_route_builder.dart';
+
 
 class AppRouter {
   final ThemeService themeService;
@@ -78,57 +75,7 @@ class AppRouter {
           },
         ),
 
-        // Teachers route (requires schoolId)
-        GoRoute(
-          path: teachers,
-          name: 'teachers',
-          builder: (context, state) {
-            final schoolId = state.uri.queryParameters['schoolId'] ?? '';
-            if (schoolId.isEmpty) {
-              return LoginPage(themeService: themeService);
-            }
-            return TeachersPage(
-              themeService: themeService,
-              schoolId: schoolId,
-              firestoreService: firestoreService,
-            );
-          },
-          routes: [
-            // Add/Edit Teacher route
-            GoRoute(
-              path: 'add-edit',
-              name: 'addEditTeacher',
-              builder: (context, state) {
-                final schoolId = state.uri.queryParameters['schoolId'] ?? '';
-                final teacherId = state.uri.queryParameters['teacherId'];
-                if (schoolId.isEmpty) {
-                  return LoginPage(themeService: themeService);
-                }
-                // If teacherId is provided, load the teacher data
-                if (teacherId != null && teacherId.isNotEmpty) {
-                  return TeacherLoader(
-                    schoolId: schoolId,
-                    teacherId: teacherId,
-                    firestoreService: firestoreService,
-                    builder: (teacher) => AddEditTeacherPage(
-                      themeService: themeService,
-                      schoolId: schoolId,
-                      teacher: teacher,
-                      firestoreService: firestoreService,
-                    ),
-                  );
-                }
-                // Adding new teacher
-                return AddEditTeacherPage(
-                  themeService: themeService,
-                  schoolId: schoolId,
-                  teacher: null,
-                  firestoreService: firestoreService,
-                );
-              },
-            ),
-          ],
-        ),
+
 
         // Students route (requires schoolId)
         GoRoute(
@@ -145,41 +92,7 @@ class AppRouter {
               firestoreService: firestoreService,
             );
           },
-          routes: [
-            // Add/Edit Student route
-            GoRoute(
-              path: 'add-edit',
-              name: 'addEditStudent',
-              builder: (context, state) {
-                final schoolId = state.uri.queryParameters['schoolId'] ?? '';
-                final studentId = state.uri.queryParameters['studentId'];
-                if (schoolId.isEmpty) {
-                  return LoginPage(themeService: themeService);
-                }
-                // If studentId is provided, load the student data
-                if (studentId != null && studentId.isNotEmpty) {
-                  return StudentLoader(
-                    schoolId: schoolId,
-                    studentId: studentId,
-                    firestoreService: firestoreService,
-                    builder: (student) => AddEditStudentPage(
-                      themeService: themeService,
-                      schoolId: schoolId,
-                      student: student,
-                      firestoreService: firestoreService,
-                    ),
-                  );
-                }
-                // Adding new student
-                return AddEditStudentPage(
-                  themeService: themeService,
-                  schoolId: schoolId,
-                  student: null,
-                  firestoreService: firestoreService,
-                );
-              },
-            ),
-          ],
+ 
         ),
 
         // Classes route (requires schoolId)

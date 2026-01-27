@@ -713,9 +713,10 @@ int skippedCount = 0;
                     ),
                     child: Column(
                       children: [
-                        Icon(
-                          Icons.description,
-                          size: 48,
+                        Image.asset(
+                          'assets/appbar/add_photo_alternate.png',
+                          width: 48,
+                          height: 48,
                           color: Colors.grey.shade400,
                         ),
                         const SizedBox(height: 12),
